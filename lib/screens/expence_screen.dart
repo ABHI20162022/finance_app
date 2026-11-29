@@ -3,51 +3,347 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/finance_model.dart';
 
+Map<String, List<String>> globalNestedExpenseCategories = {};
+
+List<PersonData> _decodePersonsJson(String jsonStr, {String idPrefix = ''}) {
+  final List decoded = jsonDecode(jsonStr);
+  return decoded.map((pMap) {
+    final entriesList = (pMap['entries'] as List? ?? [])
+        .map((eMap) => FinanceItem(
+              id: eMap['id']?.toString() ?? DateTime.now().toString(),
+              title: eMap['title']?.toString() ?? '',
+              amount: (eMap['amount'] as num? ?? 0).toDouble(),
+              person: eMap['person']?.toString() ?? '',
+              category: eMap['category']?.toString() ?? '',
+              depositAccount: eMap['depositAccount']?.toString() ?? 'Cash',
+              date: eMap['date']?.toString() ?? '',
+              description: eMap['description']?.toString() ?? '',
+            ))
+        .toList();
+    final banksList = List<String>.from(pMap['bankAccounts'] ?? []);
+    final rawId = pMap['id']?.toString() ?? DateTime.now().toString();
+    return PersonData(
+      id: idPrefix.isEmpty ? rawId : '${idPrefix}_$rawId',
+      name: pMap['name']?.toString() ?? '',
+      bankAccounts: banksList,
+      entries: entriesList,
+    );
+  }).where((p) => p.name.trim().isNotEmpty).toList();
+}
+
 /// Call this from anywhere (e.g., onRestored in BackupRestoreBar)
 /// to reload Expense & shared Person/Category data from SharedPreferences.
 Future<void> loadExpenseScreenData() async {
   final prefs = await SharedPreferences.getInstance();
 
-  String? personsStr = prefs.getString('saved_global_persons');
-  if (personsStr != null) {
-    List decodedPersons = jsonDecode(personsStr);
-    globalPersons = decodedPersons.map((pMap) {
-      var entriesList = (pMap['entries'] as List? ?? [])
-          .map((eMap) => FinanceItem(
-                id: eMap['id'],
-                title: eMap['title'],
-                amount: (eMap['amount'] as num).toDouble(),
-                person: eMap['person'],
-                category: eMap['category'],
-                depositAccount: eMap['depositAccount'],
-                date: eMap['date'],
-                description: eMap['description'] ?? '',
-              ))
-          .toList();
-      var banksList = List<String>.from(pMap['bankAccounts'] ?? []);
-      return PersonData(
-        id: pMap['id'],
-        name: pMap['name'],
-        bankAccounts: banksList,
-        entries: entriesList,
-      );
-    }).toList();
+  final Map<String, PersonData> mergedByName = {};
+  for (final existing in globalPersons) {
+    if (existing.name.trim().isNotEmpty) {
+      mergedByName[existing.name.trim().toLowerCase()] = existing;
+    }
   }
 
-  String? categoriesStr = prefs.getString('saved_expense_categories');
-  if (categoriesStr != null) {
-    List decodedCats = jsonDecode(categoriesStr);
-    globalExpenseCategories = decodedCats.map((cMap) {
-      return ExpenseCategoryData(
-        name: cMap['name'],
-        subCategories: List<String>.from(cMap['subCategories'] ?? []),
-      );
-    }).toList();
+  for (final key in [
+    'saved_global_persons',
+    'saved_income_persons',
+    'saved_persons'
+  ]) {
+    final str = prefs.getString(key);
+    if (str != null && str.trim().isNotEmpty) {
+      try {
+        final loaded = _decodePersonsJson(str);
+        for (final p in loaded) {
+          final k = p.name.trim().toLowerCase();
+          if (!mergedByName.containsKey(k)) {
+            mergedByName[k] = p;
+          } else {
+            final target = mergedByName[k]!;
+            for (final b in p.bankAccounts) {
+              if (!target.bankAccounts.contains(b)) {
+                target.bankAccounts.add(b);
+              }
+            }
+            for (final e in p.entries) {
+              if (!target.entries
+                  .any((existingEntry) => existingEntry.id == e.id)) {
+                target.entries.add(e);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
   }
+
+  if (mergedByName.isNotEmpty) {
+    globalPersons = mergedByName.values.toList();
+  }
+
+  final categoriesStr = prefs.getString('saved_expense_categories');
+  if (categoriesStr != null && categoriesStr.trim().isNotEmpty) {
+    final List decodedCats = jsonDecode(categoriesStr);
+    globalExpenseCategories = decodedCats
+        .map((cMap) {
+          return ExpenseCategoryData(
+            name: cMap['name']?.toString() ?? '',
+            subCategories: List<String>.from(cMap['subCategories'] ?? []),
+          );
+        })
+        .where((c) => c.name.trim().isNotEmpty)
+        .toList();
+  }
+
+  final nestedStr = prefs.getString('saved_expense_nested_map');
+  if (nestedStr != null && nestedStr.trim().isNotEmpty) {
+    final Map<String, dynamic> decodedNested = jsonDecode(nestedStr);
+    globalNestedExpenseCategories = decodedNested.map((key, value) {
+      return MapEntry(key, List<String>.from(value ?? []));
+    });
+  }
+}
+
+List<PersonData> _getCombinedPersons() {
+  final Map<String, PersonData> byName = {};
+  for (var p in globalPersons) {
+    final key = p.name.trim();
+    if (key.isEmpty) continue;
+    byName[key.toLowerCase()] = p;
+  }
+  for (var p in globalPersons) {
+    for (var e in p.entries) {
+      final entryPersonName = e.person.trim();
+      if (entryPersonName.isNotEmpty &&
+          !byName.containsKey(entryPersonName.toLowerCase())) {
+        byName[entryPersonName.toLowerCase()] = PersonData(
+          id: 'auto_$entryPersonName',
+          name: entryPersonName,
+          bankAccounts: [],
+          entries: [],
+        );
+      }
+    }
+  }
+  return byName.values.toList();
+}
+
+List<String> _getChildrenForPath(String path) {
+  final Set<String> children = {};
+  final rootCat = globalExpenseCategories.firstWhere(
+    (c) => c.name == path,
+    orElse: () => ExpenseCategoryData(name: '', subCategories: []),
+  );
+  if (rootCat.name.isNotEmpty) {
+    children.addAll(rootCat.subCategories);
+  }
+  if (globalNestedExpenseCategories.containsKey(path)) {
+    children.addAll(globalNestedExpenseCategories[path]!);
+  }
+  return children.toList();
+}
+
+void _addChildToPath(String parentPath, String childName) {
+  final rootIndex =
+      globalExpenseCategories.indexWhere((c) => c.name == parentPath);
+  if (rootIndex != -1) {
+    if (!globalExpenseCategories[rootIndex].subCategories.contains(childName)) {
+      globalExpenseCategories[rootIndex].subCategories.add(childName);
+    }
+  }
+  final nestedList =
+      globalNestedExpenseCategories.putIfAbsent(parentPath, () => []);
+  if (!nestedList.contains(childName)) {
+    nestedList.add(childName);
+  }
+}
+
+void _renameChildInPath(String parentPath, String oldName, String newName) {
+  final rootIndex =
+      globalExpenseCategories.indexWhere((c) => c.name == parentPath);
+  if (rootIndex != -1) {
+    final subs = globalExpenseCategories[rootIndex].subCategories;
+    final idx = subs.indexOf(oldName);
+    if (idx != -1) {
+      subs[idx] = newName;
+    }
+  }
+  final nestedList = globalNestedExpenseCategories[parentPath];
+  if (nestedList != null) {
+    final idx = nestedList.indexOf(oldName);
+    if (idx != -1) {
+      nestedList[idx] = newName;
+    }
+  }
+}
+
+void _removeChildFromPath(String parentPath, String childName) {
+  final rootIndex =
+      globalExpenseCategories.indexWhere((c) => c.name == parentPath);
+  if (rootIndex != -1) {
+    globalExpenseCategories[rootIndex].subCategories.remove(childName);
+  }
+  globalNestedExpenseCategories[parentPath]?.remove(childName);
+}
+
+/// Only Expense Categories & their nested/sub-categories (no Income categories).
+List<String> _collectAllCategoryOptions({String? ensureInclude}) {
+  final Set<String> options = {};
+
+  void walk(String currentPath) {
+    if (currentPath.trim().isNotEmpty) {
+      options.add(currentPath.trim());
+    }
+    for (var child in _getChildrenForPath(currentPath)) {
+      walk("$currentPath - $child");
+    }
+  }
+
+  for (var cat in globalExpenseCategories) {
+    walk(cat.name);
+  }
+  for (var key in globalNestedExpenseCategories.keys) {
+    bool isExpenseKey = globalExpenseCategories.any((c) =>
+        c.name == key || key.startsWith("${c.name} - "));
+    if (isExpenseKey) {
+      walk(key);
+    }
+  }
+  if (ensureInclude != null && ensureInclude.trim().isNotEmpty) {
+    final trimmed = ensureInclude.trim();
+    bool isExpenseCat = globalExpenseCategories.any(
+        (c) => c.name == trimmed || trimmed.startsWith("${c.name} - "));
+    if (isExpenseCat) {
+      options.add(trimmed);
+    }
+  }
+  return options.toList();
+}
+
+Future<void> _saveFinancePrefs() async {
+  final prefs = await SharedPreferences.getInstance();
+  var personsData = globalPersons
+      .map((p) => {
+            'id': p.id,
+            'name': p.name,
+            'bankAccounts': p.bankAccounts,
+            'entries': p.entries
+                .map((e) => {
+                      'id': e.id,
+                      'title': e.title,
+                      'amount': e.amount,
+                      'person': e.person,
+                      'category': e.category,
+                      'depositAccount': e.depositAccount,
+                      'date': e.date,
+                      'description': e.description,
+                    })
+                .toList(),
+          })
+      .toList();
+  var categoriesData = globalExpenseCategories
+      .map((c) => {
+            'name': c.name,
+            'subCategories': c.subCategories,
+          })
+      .toList();
+  await prefs.setString('saved_global_persons', jsonEncode(personsData));
+  await prefs.setString('saved_expense_categories', jsonEncode(categoriesData));
+  await prefs.setString(
+      'saved_expense_nested_map', jsonEncode(globalNestedExpenseCategories));
+}
+
+Future<bool> _confirmDeleteDialog(
+    BuildContext context, String title, String message) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (dialogCtx) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogCtx, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(dialogCtx, true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  return result == true;
+}
+
+Future<bool> _confirmDeleteEntry(BuildContext context, FinanceItem entry) async {
+  return _confirmDeleteDialog(
+    context,
+    'Confirm Delete',
+    'Are you sure you want to delete "${entry.category}" (₹${entry.amount.abs().toStringAsFixed(2)})?',
+  );
+}
+
+DateTime? _parseFinanceDate(String text) {
+  try {
+    List<String> parts = text.trim().split('-');
+    if (parts.length == 3) {
+      int day = int.parse(parts[0]);
+      int month = int.parse(parts[1]);
+      int year = int.parse(parts[2]);
+      return DateTime(year, month, day);
+    }
+  } catch (_) {}
+  return null;
+}
+
+bool _isFinanceDateInRange(String dateStr, String? fromStr, String? toStr) {
+  if ((fromStr == null || fromStr.trim().isEmpty) &&
+      (toStr == null || toStr.trim().isEmpty)) {
+    return true;
+  }
+  DateTime? entryDate = _parseFinanceDate(dateStr);
+  if (entryDate == null) return true;
+  DateTime? fDate = _parseFinanceDate(fromStr ?? '');
+  DateTime? tDate = _parseFinanceDate(toStr ?? '');
+  if (fDate != null) {
+    DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
+    if (entryDate.isBefore(start)) return false;
+  }
+  if (tDate != null) {
+    DateTime end = DateTime(tDate.year, tDate.month, tDate.day, 23, 59, 59);
+    if (entryDate.isAfter(end)) return false;
+  }
+  return true;
+}
+
+bool _isFinanceExpenseEntry(FinanceItem entry) {
+  bool isJournalOrTransfer =
+      entry.category.toLowerCase().contains('journal') ||
+          entry.category.toLowerCase().contains('transfer');
+  return (entry.amount < 0 || entry.amount == 0.0) && !isJournalOrTransfer;
+}
+
+bool _isFinanceIncomeEntry(FinanceItem entry) {
+  bool isJournalOrTransfer =
+      entry.category.toLowerCase().contains('journal') ||
+          entry.category.toLowerCase().contains('transfer');
+  return entry.amount > 0 && !isJournalOrTransfer;
+}
+
+bool _isFinanceTransferEntry(FinanceItem entry) {
+  return entry.category.toLowerCase().contains('transfer') ||
+      entry.category.toLowerCase().contains('journal');
+}
+
+bool _isFinanceCreditCardEntry(FinanceItem entry) {
+  return entry.depositAccount.toLowerCase().contains('credit card') ||
+      entry.category.toLowerCase().contains('credit card');
 }
 
 class ExpenceScreen extends StatefulWidget {
   const ExpenceScreen({super.key});
+
   @override
   State<ExpenceScreen> createState() => _ExpenceScreenState();
 }
@@ -57,6 +353,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
   final TextEditingController toDateController = TextEditingController();
   final TextEditingController personSearchController = TextEditingController();
   final TextEditingController categorySearchController = TextEditingController();
+
   String? selectedFilterPerson;
   String? selectedFilterCategory;
   String? selectedFilterPaidBy;
@@ -85,84 +382,6 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
     }
   }
 
-  Future<void> _saveDataToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    var personsData = globalPersons
-        .map((p) => {
-              'id': p.id,
-              'name': p.name,
-              'bankAccounts': p.bankAccounts,
-              'entries': p.entries
-                  .map((e) => {
-                        'id': e.id,
-                        'title': e.title,
-                        'amount': e.amount,
-                        'person': e.person,
-                        'category': e.category,
-                        'depositAccount': e.depositAccount,
-                        'date': e.date,
-                        'description': e.description,
-                      })
-                  .toList(),
-            })
-        .toList();
-    var categoriesData = globalExpenseCategories
-        .map((c) => {
-              'name': c.name,
-              'subCategories': c.subCategories,
-            })
-        .toList();
-    await prefs.setString('saved_global_persons', jsonEncode(personsData));
-    await prefs.setString('saved_expense_categories', jsonEncode(categoriesData));
-  }
-
-  DateTime? _parseDate(String text) {
-    try {
-      List<String> parts = text.trim().split('-');
-      if (parts.length == 3) {
-        int day = int.parse(parts[0]);
-        int month = int.parse(parts[1]);
-        int year = int.parse(parts[2]);
-        return DateTime(year, month, day);
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  bool _isDateInRange(String dateStr) {
-    if (fromDateController.text.trim().isEmpty &&
-        toDateController.text.trim().isEmpty) {
-      return true;
-    }
-    DateTime? entryDate = _parseDate(dateStr);
-    if (entryDate == null) return true;
-    DateTime? fDate = _parseDate(fromDateController.text);
-    DateTime? tDate = _parseDate(toDateController.text);
-    if (fDate != null) {
-      DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
-      if (entryDate.isBefore(start)) return false;
-    }
-    if (tDate != null) {
-      DateTime end = DateTime(tDate.year, tDate.month, tDate.day, 23, 59, 59);
-      if (entryDate.isAfter(end)) return false;
-    }
-    return true;
-  }
-
-  bool _isExpenseEntry(FinanceItem entry) {
-    bool isJournalOrTransfer =
-        entry.category.toLowerCase().contains('journal') ||
-            entry.category.toLowerCase().contains('transfer');
-    return (entry.amount < 0 || entry.amount == 0.0) && !isJournalOrTransfer;
-  }
-
-  bool _isIncomeEntry(FinanceItem entry) {
-    bool isJournalOrTransfer =
-        entry.category.toLowerCase().contains('journal') ||
-            entry.category.toLowerCase().contains('transfer');
-    return entry.amount > 0 && !isJournalOrTransfer;
-  }
-
   void _showExpensePersonDialog({PersonData? person}) {
     final controller = TextEditingController(text: person?.name ?? '');
     showDialog(
@@ -183,20 +402,28 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
-              if (controller.text.trim().isNotEmpty) {
+              final trimmed = controller.text.trim();
+              if (trimmed.isNotEmpty) {
                 setState(() {
                   if (person == null) {
-                    globalPersons.add(PersonData(
+                    final newPerson = PersonData(
                       id: DateTime.now().toString(),
-                      name: controller.text.trim(),
+                      name: trimmed,
                       bankAccounts: [],
                       entries: [],
-                    ));
+                    );
+                    if (!globalPersons.any((p) =>
+                        p.name.trim().toLowerCase() == trimmed.toLowerCase())) {
+                      globalPersons.add(newPerson);
+                    }
                   } else {
-                    person.name = controller.text.trim();
+                    if (!globalPersons.contains(person)) {
+                      globalPersons.add(person);
+                    }
+                    person.name = trimmed;
                   }
                 });
-                await _saveDataToPrefs();
+                await _saveFinancePrefs();
                 Navigator.pop(context);
               }
             },
@@ -242,7 +469,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                     globalExpenseCategories[index].name = name;
                   }
                 });
-                await _saveDataToPrefs();
+                await _saveFinancePrefs();
                 Navigator.pop(context);
               }
             },
@@ -255,20 +482,43 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final combinedPersons = _getCombinedPersons();
     double totalExpenses = 0;
     double lifetimeExpenses = 0;
     double lifetimeIncome = 0;
+    double totalNegativeBalance = 0;
     List allStatementEntries = [];
     List allPaidByEntries = [];
+
     for (var person in globalPersons) {
+      double pIncAll = 0;
+      double pExpAll = 0;
+      double pTransAll = 0;
+
       for (var entry in person.entries) {
-        if (_isExpenseEntry(entry)) {
+        if (_isFinanceTransferEntry(entry)) {
+          pTransAll += entry.amount;
+        } else {
+          if (entry.amount > 0) {
+            pIncAll += entry.amount;
+          } else if (entry.amount < 0) {
+            double absAmt = entry.amount.abs();
+            pExpAll += absAmt;
+            if (_isFinanceCreditCardEntry(entry)) {
+              pExpAll -= absAmt;
+            }
+          }
+        }
+
+        if (_isFinanceExpenseEntry(entry)) {
           lifetimeExpenses += entry.amount.abs();
-        } else if (_isIncomeEntry(entry)) {
+        } else if (_isFinanceIncomeEntry(entry)) {
           lifetimeIncome += entry.amount;
         }
-        if (_isDateInRange(entry.date)) {
-          if (_isExpenseEntry(entry)) {
+
+        if (_isFinanceDateInRange(
+            entry.date, fromDateController.text, toDateController.text)) {
+          if (_isFinanceExpenseEntry(entry)) {
             totalExpenses += entry.amount.abs();
             String paidBy = person.name;
             String narration = entry.description;
@@ -301,17 +551,27 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           }
         }
       }
+
+      double pNet = (pIncAll - pExpAll) + pTransAll;
+      if (pNet < -0.0001) {
+        totalNegativeBalance += pNet.abs();
+      }
     }
+
     double netBalance = lifetimeIncome - lifetimeExpenses;
+    double appDeficitBalance = totalNegativeBalance;
+
     String pSearch = personSearchController.text.trim().toLowerCase();
-    List<PersonData> filteredPersonsList = globalPersons.where((p) {
+    List<PersonData> filteredPersonsList = combinedPersons.where((p) {
       return pSearch.isEmpty || p.name.toLowerCase().contains(pSearch);
     }).toList();
+
     String cSearch = categorySearchController.text.trim().toLowerCase();
     List<ExpenseCategoryData> filteredCategoriesList =
         globalExpenseCategories.where((c) {
       return cSearch.isEmpty || c.name.toLowerCase().contains(cSearch);
     }).toList();
+
     List filteredStatement = allStatementEntries.where((item) {
       FinanceItem e = item['entry'];
       bool matchesPerson = selectedFilterPerson == null ||
@@ -322,8 +582,10 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           e.category.startsWith(selectedFilterCategory!);
       return matchesPerson && matchesCategory;
     }).toList();
+
     double statementTotalAmount = filteredStatement.fold(
         0.0, (sum, item) => sum + (item['amount'] as double));
+
     List filteredPaidByStatement = allPaidByEntries.where((item) {
       FinanceItem e = item['entry'];
       String paidByPerson = item['paidBy'].toString();
@@ -335,6 +597,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           e.category.startsWith(selectedFilterPaidByCategory!);
       return matchesPaidBy && matchesCategory;
     }).toList();
+
     double totalPaidAmount = filteredPaidByStatement.fold(
         0.0, (sum, item) => sum + (item['amount'] as double));
 
@@ -406,11 +669,14 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                 style: TextStyle(
                                     color: Colors.white70, fontSize: 11)),
                             const SizedBox(height: 2),
-                            Text('₹${netBalance.toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold)),
+                            Text(
+                              '₹${netBalance.toStringAsFixed(2)} (App: ₹${appDeficitBalance.toStringAsFixed(0)})',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ],
                         ),
                       ),
@@ -534,8 +800,11 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                     double personExpense = 0;
                                     for (var p in globalPersons) {
                                       for (var e in p.entries) {
-                                        if (_isExpenseEntry(e) &&
-                                            _isDateInRange(e.date) &&
+                                        if (_isFinanceExpenseEntry(e) &&
+                                            _isFinanceDateInRange(
+                                                e.date,
+                                                fromDateController.text,
+                                                toDateController.text) &&
                                             e.person == person.name) {
                                           personExpense += e.amount.abs();
                                         }
@@ -575,11 +844,17 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                                         color: Colors.blue))),
                                             InkWell(
                                               onTap: () async {
+                                                final ok =
+                                                    await _confirmDeleteDialog(
+                                                        context,
+                                                        'Confirm Delete',
+                                                        'Delete person "${person.name}"?');
+                                                if (!ok) return;
                                                 setState(() {
                                                   globalPersons.removeWhere(
                                                       (p) => p.id == person.id);
                                                 });
-                                                await _saveDataToPrefs();
+                                                await _saveFinancePrefs();
                                               },
                                               child: const Padding(
                                                   padding: EdgeInsets.all(4),
@@ -590,6 +865,9 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                           ],
                                         ),
                                         onTap: () {
+                                          if (!globalPersons.contains(person)) {
+                                            globalPersons.add(person);
+                                          }
                                           Navigator.push(
                                             context,
                                             MaterialPageRoute(
@@ -602,7 +880,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                               ),
                                             ),
                                           ).then((_) async {
-                                            await _saveDataToPrefs();
+                                            await _saveFinancePrefs();
                                             setState(() {});
                                           });
                                         },
@@ -650,12 +928,17 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                     final cat = filteredCategoriesList[index];
                                     int actualIndex =
                                         globalExpenseCategories.indexOf(cat);
+                                    final directChildren =
+                                        _getChildrenForPath(cat.name);
                                     double categoryTotal = 0;
                                     for (var p in globalPersons) {
                                       for (var e in p.entries) {
                                         if (e.category.startsWith(cat.name) &&
-                                            _isDateInRange(e.date) &&
-                                            _isExpenseEntry(e)) {
+                                            _isFinanceDateInRange(
+                                                e.date,
+                                                fromDateController.text,
+                                                toDateController.text) &&
+                                            _isFinanceExpenseEntry(e)) {
                                           categoryTotal += e.amount.abs();
                                         }
                                       }
@@ -677,7 +960,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                                 fontWeight: FontWeight.bold,
                                                 fontSize: 14)),
                                         subtitle: Text(
-                                            'Total: ₹${categoryTotal.toStringAsFixed(2)} | Sub: ${cat.subCategories.isEmpty ? "None" : cat.subCategories.join(", ")}',
+                                            'Total: ₹${categoryTotal.toStringAsFixed(2)} | Sub: ${directChildren.isEmpty ? "None" : directChildren.join(", ")}',
                                             style: TextStyle(
                                                 color: Colors.red.shade800,
                                                 fontSize: 11)),
@@ -696,11 +979,17 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                                         color: Colors.blue))),
                                             InkWell(
                                               onTap: () async {
+                                                final ok =
+                                                    await _confirmDeleteDialog(
+                                                        context,
+                                                        'Confirm Delete',
+                                                        'Delete category "${cat.name}"?');
+                                                if (!ok) return;
                                                 setState(() {
                                                   globalExpenseCategories
                                                       .removeAt(actualIndex);
                                                 });
-                                                await _saveDataToPrefs();
+                                                await _saveFinancePrefs();
                                               },
                                               child: const Padding(
                                                   padding: EdgeInsets.all(4),
@@ -717,13 +1006,14 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                               builder: (context) =>
                                                   ExpenseCategoryDetailScreen(
                                                 categoryData: cat,
+                                                categoryPath: cat.name,
                                                 fromDateStr:
                                                     fromDateController.text,
                                                 toDateStr: toDateController.text,
                                               ),
                                             ),
                                           ).then((_) async {
-                                            await _saveDataToPrefs();
+                                            await _saveFinancePrefs();
                                             setState(() {});
                                           });
                                         },
@@ -752,7 +1042,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                     contentPadding: EdgeInsets.all(6)),
                                 items: [
                                   'All',
-                                  ...globalPersons.map((p) => p.name)
+                                  ...combinedPersons.map((p) => p.name)
                                 ]
                                     .map((name) => DropdownMenuItem(
                                         value: name,
@@ -973,7 +1263,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                     contentPadding: EdgeInsets.all(6)),
                                 items: [
                                   'All',
-                                  ...globalPersons.map((p) => p.name)
+                                  ...combinedPersons.map((p) => p.name)
                                 ]
                                     .map((name) => DropdownMenuItem(
                                         value: name,
@@ -1206,16 +1496,21 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
   }
 }
 
-// --- Category Detail Screen ---
+// --- Nested Category Screen ---
 class ExpenseCategoryDetailScreen extends StatefulWidget {
   final ExpenseCategoryData categoryData;
+  final String categoryPath;
   final String? fromDateStr;
   final String? toDateStr;
-  const ExpenseCategoryDetailScreen(
-      {super.key,
-      required this.categoryData,
-      this.fromDateStr,
-      this.toDateStr});
+
+  const ExpenseCategoryDetailScreen({
+    super.key,
+    required this.categoryData,
+    required this.categoryPath,
+    this.fromDateStr,
+    this.toDateStr,
+  });
+
   @override
   State<ExpenseCategoryDetailScreen> createState() =>
       _ExpenseCategoryDetailScreenState();
@@ -1223,88 +1518,18 @@ class ExpenseCategoryDetailScreen extends StatefulWidget {
 
 class _ExpenseCategoryDetailScreenState
     extends State<ExpenseCategoryDetailScreen> {
-  Future<void> _saveDataToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    var personsData = globalPersons
-        .map((p) => {
-              'id': p.id,
-              'name': p.name,
-              'bankAccounts': p.bankAccounts,
-              'entries': p.entries
-                  .map((e) => {
-                        'id': e.id,
-                        'title': e.title,
-                        'amount': e.amount,
-                        'person': e.person,
-                        'category': e.category,
-                        'depositAccount': e.depositAccount,
-                        'date': e.date,
-                        'description': e.description,
-                      })
-                  .toList(),
-            })
-        .toList();
-    var categoriesData = globalExpenseCategories
-        .map((c) => {
-              'name': c.name,
-              'subCategories': c.subCategories,
-            })
-        .toList();
-    await prefs.setString('saved_global_persons', jsonEncode(personsData));
-    await prefs.setString('saved_expense_categories', jsonEncode(categoriesData));
-  }
-
-  DateTime? _parseDate(String text) {
-    try {
-      List<String> parts = text.trim().split('-');
-      if (parts.length == 3) {
-        int day = int.parse(parts[0]);
-        int month = int.parse(parts[1]);
-        int year = int.parse(parts[2]);
-        return DateTime(year, month, day);
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  bool _isDateInRange(String dateStr) {
-    if ((widget.fromDateStr == null || widget.fromDateStr!.trim().isEmpty) &&
-        (widget.toDateStr == null || widget.toDateStr!.trim().isEmpty)) {
-      return true;
-    }
-    DateTime? entryDate = _parseDate(dateStr);
-    if (entryDate == null) return true;
-    DateTime? fDate = _parseDate(widget.fromDateStr ?? '');
-    DateTime? tDate = _parseDate(widget.toDateStr ?? '');
-    if (fDate != null) {
-      DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
-      if (entryDate.isBefore(start)) return false;
-    }
-    if (tDate != null) {
-      DateTime end = DateTime(tDate.year, tDate.month, tDate.day, 23, 59, 59);
-      if (entryDate.isAfter(end)) return false;
-    }
-    return true;
-  }
-
-  bool _isExpenseEntry(FinanceItem entry) {
-    bool isJournalOrTransfer =
-        entry.category.toLowerCase().contains('journal') ||
-            entry.category.toLowerCase().contains('transfer');
-    return (entry.amount < 0 || entry.amount == 0.0) && !isJournalOrTransfer;
-  }
-
-  void _showAddPersonDialog(
-      StateSetter dialogSetState, Function(String) onPersonAdded) {
+  void _showAddCategoryDialog() {
     final controller = TextEditingController();
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add Expense Person'),
+        title: Text('Add Category under ${widget.categoryPath}'),
         content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-                labelText: 'Person Name', border: OutlineInputBorder())),
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+              labelText: 'Category Name', border: OutlineInputBorder()),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context),
@@ -1314,40 +1539,34 @@ class _ExpenseCategoryDetailScreenState
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
-              if (controller.text.trim().isNotEmpty) {
-                String name = controller.text.trim();
+              final name = controller.text.trim();
+              if (name.isNotEmpty) {
                 setState(() {
-                  globalPersons.add(PersonData(
-                      id: DateTime.now().toString(),
-                      name: name,
-                      bankAccounts: [],
-                      entries: []));
+                  _addChildToPath(widget.categoryPath, name);
                 });
-                await _saveDataToPrefs();
-                dialogSetState(() {
-                  onPersonAdded(name);
-                });
+                await _saveFinancePrefs();
                 Navigator.pop(context);
               }
             },
             child: const Text('Add'),
-          )
+          ),
         ],
       ),
     );
   }
 
-  void _showAddBankDialog(PersonData targetPerson, StateSetter dialogSetState,
-      Function(String) onBankAdded) {
-    final controller = TextEditingController();
+  void _showEditSubCategoryDialog(String oldSubName) {
+    final controller = TextEditingController(text: oldSubName);
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Add Bank Account for ${targetPerson.name}'),
+        title: const Text('Edit Category'),
         content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(
-                labelText: 'Bank Name', border: OutlineInputBorder())),
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+              labelText: 'Category Name', border: OutlineInputBorder()),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context),
@@ -1357,42 +1576,50 @@ class _ExpenseCategoryDetailScreenState
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
-              if (controller.text.trim().isNotEmpty) {
-                String bankName = controller.text.trim();
+              final newName = controller.text.trim();
+              if (newName.isNotEmpty && newName != oldSubName) {
+                final oldFull = "${widget.categoryPath} - $oldSubName";
+                final newFull = "${widget.categoryPath} - $newName";
                 setState(() {
-                  targetPerson.bankAccounts.add(bankName);
+                  _renameChildInPath(widget.categoryPath, oldSubName, newName);
+                  for (final p in globalPersons) {
+                    for (final e in p.entries) {
+                      if (e.category == oldFull) {
+                        e.category = newFull;
+                        e.title = newFull;
+                      } else if (e.category.startsWith("$oldFull -")) {
+                        e.category =
+                            e.category.replaceFirst(oldFull, newFull);
+                        e.title = e.category;
+                      }
+                    }
+                  }
                 });
-                await _saveDataToPrefs();
-                dialogSetState(() {
-                  onBankAdded(bankName);
-                });
+                await _saveFinancePrefs();
                 Navigator.pop(context);
               }
             },
             child: const Text('Save'),
-          )
+          ),
         ],
       ),
     );
   }
 
-  void _openEntryDialog({FinanceItem? existingItem}) {
+  void _openEntryDialog({FinanceItem? existingItem, String? defaultCategory}) {
+    final availablePersons = _getCombinedPersons();
     String selectedExpensePerson = existingItem?.person ??
-        (globalPersons.isNotEmpty ? globalPersons.first.name : '');
-    String selectedCategoryName = widget.categoryData.name;
-    String selectedSubCategory = '';
-    if (existingItem != null && existingItem.category.contains(' - ')) {
-      selectedSubCategory = existingItem.category.split(' - ').last;
-    } else if (widget.categoryData.subCategories.isNotEmpty) {
-      selectedSubCategory = widget.categoryData.subCategories.first;
-    }
+        (availablePersons.isNotEmpty ? availablePersons.first.name : '');
+    String selectedCategory =
+        existingItem?.category ?? (defaultCategory ?? widget.categoryPath);
+
     String selectedWhoPaid =
-        globalPersons.isNotEmpty ? globalPersons.first.name : '';
+        availablePersons.isNotEmpty ? availablePersons.first.name : '';
     if (existingItem != null && existingItem.description.contains("Paid by ")) {
       try {
         String payerName =
             existingItem.description.split("Paid by ")[1].split(" | ")[0].trim();
-        if (globalPersons.any((p) => p.name == payerName)) {
+        if (availablePersons.any((p) => p.name == payerName)) {
           selectedWhoPaid = payerName;
         }
       } catch (_) {}
@@ -1408,232 +1635,118 @@ class _ExpenseCategoryDetailScreenState
             : (existingItem?.description ?? ''));
     final amountController = TextEditingController(
         text: existingItem != null ? existingItem.amount.abs().toString() : '');
+
     showDialog(
       context: context,
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            PersonData payerPerson = globalPersons.firstWhere(
+            final currentPersons = _getCombinedPersons();
+            final categoryOptions =
+                _collectAllCategoryOptions(ensureInclude: selectedCategory);
+            if (!categoryOptions.contains(selectedCategory) &&
+                categoryOptions.isNotEmpty) {
+              selectedCategory = categoryOptions.first;
+            }
+            PersonData payerPerson = currentPersons.firstWhere(
               (p) => p.name == selectedWhoPaid,
-              orElse: () => globalPersons.isNotEmpty
-                  ? globalPersons.first
+              orElse: () => currentPersons.isNotEmpty
+                  ? currentPersons.first
                   : PersonData(
                       id: '0', name: 'Default', bankAccounts: [], entries: []),
             );
-
             bool hasBankAccounts = payerPerson.bankAccounts.isNotEmpty;
             List<String> accounts = ['Cash', ...payerPerson.bankAccounts];
             if (!hasBankAccounts || !accounts.contains(selectedAccount)) {
               selectedAccount = 'Cash';
             }
-            ExpenseCategoryData currentCatObj =
-                globalExpenseCategories.firstWhere(
-              (c) => c.name == selectedCategoryName,
-              orElse: () => widget.categoryData,
-            );
-            bool hasSubCategories = currentCatObj.subCategories.isNotEmpty;
-            List<String> subCats = currentCatObj.subCategories;
-            if (hasSubCategories) {
-              if (!subCats.contains(selectedSubCategory)) {
-                selectedSubCategory = subCats.first;
-              }
-            } else {
-              selectedSubCategory = '';
-            }
             return AlertDialog(
               title: Text(existingItem == null
-                  ? 'New Expense (${widget.categoryData.name})'
-                  : 'Edit Expense Entry'),
+                  ? 'New Entry ($selectedCategory)'
+                  : 'Edit Entry'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: globalPersons.any(
-                                    (p) => p.name == selectedExpensePerson)
-                                ? selectedExpensePerson
-                                : (globalPersons.isNotEmpty
-                                    ? globalPersons.first.name
-                                    : null),
-                            decoration: const InputDecoration(
-                                labelText: 'Expense Person (Statement)',
-                                border: OutlineInputBorder()),
-                            items: globalPersons
-                                .map((p) => DropdownMenuItem(
-                                    value: p.name, child: Text(p.name)))
-                                .toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                if (val != null) selectedExpensePerson = val;
-                              });
-                            },
-                          ),
-                        ),
-                        IconButton(
-                          icon:
-                              const Icon(Icons.add_circle, color: Colors.red),
-                          onPressed: () =>
-                              _showAddPersonDialog(setDialogState, (newName) {
-                            selectedExpensePerson = newName;
-                          }),
-                        )
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: categoryOptions.contains(selectedCategory)
+                          ? selectedCategory
+                          : null,
+                      decoration: const InputDecoration(
+                          labelText: 'Category', border: OutlineInputBorder()),
+                      items: categoryOptions
+                          .map((cat) => DropdownMenuItem(
+                              value: cat,
+                              child: Text(cat,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13))))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            selectedCategory = val;
+                          });
+                        }
+                      },
                     ),
-                    if (hasSubCategories) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: subCats.contains(selectedSubCategory)
-                                  ? selectedSubCategory
-                                  : subCats.first,
-                              decoration: const InputDecoration(
-                                  labelText: 'Sub Category',
-                                  border: OutlineInputBorder()),
-                              items: subCats
-                                  .map((s) => DropdownMenuItem(
-                                      value: s, child: Text(s)))
-                                  .toList(),
-                              onChanged: (val) => setDialogState(
-                                  () => selectedSubCategory = val!),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle,
-                                color: Colors.red),
-                            onPressed: () {
-                              final subController = TextEditingController();
-                              showDialog(
-                                context: context,
-                                builder: (BuildContext dialogContext) {
-                                  return AlertDialog(
-                                    title: Text(
-                                        'Add Sub-Category under $selectedCategoryName'),
-                                    content: TextField(
-                                        controller: subController,
-                                        decoration: const InputDecoration(
-                                            labelText: 'Sub-Category Name',
-                                            border: OutlineInputBorder())),
-                                    actions: [
-                                      TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(dialogContext),
-                                          child: const Text('Cancel')),
-                                      ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.red.shade700,
-                                            foregroundColor: Colors.white),
-                                        onPressed: () async {
-                                          String newSub =
-                                              subController.text.trim();
-                                          if (newSub.isNotEmpty) {
-                                            setState(() {
-                                              ExpenseCategoryData catObj =
-                                                  globalExpenseCategories
-                                                      .firstWhere(
-                                                          (c) =>
-                                                              c.name ==
-                                                              selectedCategoryName,
-                                                          orElse: () => widget
-                                                              .categoryData);
-                                              if (!catObj.subCategories
-                                                  .contains(newSub)) {
-                                                catObj.subCategories.add(newSub);
-                                              }
-                                            });
-                                            await _saveDataToPrefs();
-                                            setDialogState(() {
-                                              selectedSubCategory = newSub;
-                                            });
-                                            Navigator.pop(dialogContext);
-                                          }
-                                        },
-                                        child: const Text('Add'),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: globalPersons
-                                    .any((p) => p.name == selectedWhoPaid)
-                                ? selectedWhoPaid
-                                : (globalPersons.isNotEmpty
-                                    ? globalPersons.first.name
-                                    : null),
-                            decoration: const InputDecoration(
-                                labelText: 'Who Paid (Deduction Target)',
-                                border: OutlineInputBorder()),
-                            items: globalPersons
-                                .map((p) => DropdownMenuItem(
-                                    value: p.name, child: Text(p.name)))
-                                .toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                if (val != null) {
-                                  selectedWhoPaid = val;
-                                  selectedAccount = 'Cash';
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                        IconButton(
-                          icon:
-                              const Icon(Icons.add_circle, color: Colors.red),
-                          onPressed: () =>
-                              _showAddPersonDialog(setDialogState, (newName) {
-                            selectedWhoPaid = newName;
+                    DropdownButtonFormField<String>(
+                      value: currentPersons
+                              .any((p) => p.name == selectedExpensePerson)
+                          ? selectedExpensePerson
+                          : (currentPersons.isNotEmpty
+                              ? currentPersons.first.name
+                              : null),
+                      decoration: const InputDecoration(
+                          labelText: 'Expense Person',
+                          border: OutlineInputBorder()),
+                      items: currentPersons
+                          .map((p) => DropdownMenuItem(
+                              value: p.name, child: Text(p.name)))
+                          .toList(),
+                      onChanged: (val) {
+                        setDialogState(() {
+                          if (val != null) selectedExpensePerson = val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: currentPersons
+                              .any((p) => p.name == selectedWhoPaid)
+                          ? selectedWhoPaid
+                          : (currentPersons.isNotEmpty
+                              ? currentPersons.first.name
+                              : null),
+                      decoration: const InputDecoration(
+                          labelText: 'Who Paid',
+                          border: OutlineInputBorder()),
+                      items: currentPersons
+                          .map((p) => DropdownMenuItem(
+                              value: p.name, child: Text(p.name)))
+                          .toList(),
+                      onChanged: (val) {
+                        setDialogState(() {
+                          if (val != null) {
+                            selectedWhoPaid = val;
                             selectedAccount = 'Cash';
-                          }),
-                        )
-                      ],
+                          }
+                        });
+                      },
                     ),
                     if (hasBankAccounts) ...[
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: selectedAccount,
-                              decoration: const InputDecoration(
-                                  labelText: 'Paid From Account / Cash',
-                                  border: OutlineInputBorder()),
-                              items: accounts
-                                  .map((a) => DropdownMenuItem(
-                                      value: a, child: Text(a)))
-                                  .toList(),
-                              onChanged: (val) =>
-                                  setDialogState(() => selectedAccount = val!),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle,
-                                color: Colors.red),
-                            onPressed: () {
-                              if (globalPersons
-                                  .any((p) => p.name == selectedWhoPaid)) {
-                                _showAddBankDialog(payerPerson, setDialogState,
-                                    (newBank) {
-                                  selectedAccount = newBank;
-                                });
-                              }
-                            },
-                          ),
-                        ],
+                      DropdownButtonFormField<String>(
+                        value: selectedAccount,
+                        decoration: const InputDecoration(
+                            labelText: 'Account / Cash',
+                            border: OutlineInputBorder()),
+                        items: accounts
+                            .map((a) =>
+                                DropdownMenuItem(value: a, child: Text(a)))
+                            .toList(),
+                        onChanged: (val) =>
+                            setDialogState(() => selectedAccount = val!),
                       ),
                     ],
                     const SizedBox(height: 12),
@@ -1646,7 +1759,7 @@ class _ExpenseCategoryDetailScreenState
                     TextField(
                         controller: descController,
                         decoration: const InputDecoration(
-                            labelText: 'Description / Narration',
+                            labelText: 'Description',
                             border: OutlineInputBorder())),
                     const SizedBox(height: 12),
                     TextField(
@@ -1669,12 +1782,11 @@ class _ExpenseCategoryDetailScreenState
                   onPressed: () async {
                     if (amountController.text.trim().isNotEmpty &&
                         selectedWhoPaid.isNotEmpty &&
-                        selectedExpensePerson.isNotEmpty) {
+                        selectedExpensePerson.isNotEmpty &&
+                        selectedCategory.trim().isNotEmpty) {
                       double amt =
                           double.tryParse(amountController.text.trim()) ?? 0.0;
-                      String fullCategoryName = selectedSubCategory.isEmpty
-                          ? selectedCategoryName
-                          : "$selectedCategoryName - $selectedSubCategory";
+                      final targetCat = selectedCategory.trim();
                       setState(() {
                         if (existingItem != null) {
                           for (var p in globalPersons) {
@@ -1683,15 +1795,26 @@ class _ExpenseCategoryDetailScreenState
                         }
                         String uniqueId =
                             existingItem?.id ?? DateTime.now().toString();
-                        PersonData payerTarget = globalPersons
-                            .firstWhere((p) => p.name == selectedWhoPaid);
+                        PersonData payerTarget = globalPersons.firstWhere(
+                          (p) => p.name == selectedWhoPaid,
+                          orElse: () {
+                            final created = PersonData(
+                              id: DateTime.now().toString(),
+                              name: selectedWhoPaid,
+                              bankAccounts: [],
+                              entries: [],
+                            );
+                            globalPersons.add(created);
+                            return created;
+                          },
+                        );
                         payerTarget.entries.add(
                           FinanceItem(
                             id: uniqueId,
-                            title: fullCategoryName,
+                            title: targetCat,
                             amount: -amt.abs(),
                             person: selectedExpensePerson,
-                            category: fullCategoryName,
+                            category: targetCat,
                             depositAccount:
                                 hasBankAccounts ? selectedAccount : 'Cash',
                             date: dateController.text.trim(),
@@ -1700,8 +1823,9 @@ class _ExpenseCategoryDetailScreenState
                           ),
                         );
                       });
-                      await _saveDataToPrefs();
+                      await _saveFinancePrefs();
                       Navigator.pop(context);
+                      setState(() {});
                     }
                   },
                   child: const Text('Save'),
@@ -1716,30 +1840,33 @@ class _ExpenseCategoryDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    List<FinanceItem> categoryEntries = [];
+    final childCategories = _getChildrenForPath(widget.categoryPath);
+    List<FinanceItem> levelEntries = [];
     for (var p in globalPersons) {
       for (var e in p.entries) {
-        if (_isExpenseEntry(e) && _isDateInRange(e.date)) {
-          if (e.category == widget.categoryData.name ||
-              e.category.startsWith("${widget.categoryData.name} -")) {
-            categoryEntries.add(e);
+        if (_isFinanceExpenseEntry(e) &&
+            _isFinanceDateInRange(
+                e.date, widget.fromDateStr, widget.toDateStr)) {
+          if (e.category == widget.categoryPath ||
+              e.category.startsWith("${widget.categoryPath} -")) {
+            levelEntries.add(e);
           }
         }
       }
     }
+
     Map<String, List<FinanceItem>> personsMap = {};
-    for (var entry in categoryEntries) {
+    for (var entry in levelEntries) {
       String personName = entry.person.isEmpty ? 'General' : entry.person;
-      if (!personsMap.containsKey(personName)) {
-        personsMap[personName] = [];
-      }
-      personsMap[personName]!.add(entry);
+      personsMap.putIfAbsent(personName, () => []).add(entry);
     }
-    double categoryTotal =
-        categoryEntries.fold(0.0, (sum, item) => sum + item.amount.abs());
+
+    double levelTotal =
+        levelEntries.fold(0.0, (sum, item) => sum + item.amount.abs());
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('${widget.categoryData.name} Persons',
+        title: Text(widget.categoryPath,
             style: const TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Colors.red.shade700,
         foregroundColor: Colors.white,
@@ -1747,6 +1874,7 @@ class _ExpenseCategoryDetailScreenState
       body: Padding(
         padding: const EdgeInsets.all(8.0),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Card(
               elevation: 2,
@@ -1756,12 +1884,12 @@ class _ExpenseCategoryDetailScreenState
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('Total ${widget.categoryData.name} Expense:',
+                    Text('Total (${widget.categoryPath}):',
                         style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
                             color: Colors.red.shade800)),
-                    Text('₹${categoryTotal.toStringAsFixed(2)}',
+                    Text('₹${levelTotal.toStringAsFixed(2)}',
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -1770,28 +1898,128 @@ class _ExpenseCategoryDetailScreenState
                 ),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                OutlinedButton.icon(
+                  onPressed: _showAddCategoryDialog,
+                  icon: const Icon(Icons.create_new_folder, size: 16),
+                  label: const Text('Add Category',
+                      style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade800,
+                      side: BorderSide(color: Colors.red.shade700),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6)),
+                ),
                 ElevatedButton.icon(
-                  onPressed: () => _openEntryDialog(),
-                  icon: const Icon(Icons.add, size: 14),
+                  onPressed: () =>
+                      _openEntryDialog(defaultCategory: widget.categoryPath),
+                  icon: const Icon(Icons.add_card, size: 16),
                   label:
-                      const Text('New Expense', style: TextStyle(fontSize: 11)),
+                      const Text('New Entry', style: TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.red.shade700,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4)),
+                          horizontal: 10, vertical: 6)),
                 ),
               ],
             ),
+            if (childCategories.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Categories',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              ...childCategories.map((subName) {
+                final nextPath = "${widget.categoryPath} - $subName";
+                double subTotal = 0;
+                for (var p in globalPersons) {
+                  for (var e in p.entries) {
+                    if (_isFinanceExpenseEntry(e) &&
+                        _isFinanceDateInRange(
+                            e.date, widget.fromDateStr, widget.toDateStr) &&
+                        (e.category == nextPath ||
+                            e.category.startsWith("$nextPath -"))) {
+                      subTotal += e.amount.abs();
+                    }
+                  }
+                }
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  child: ListTile(
+                    dense: true,
+                    leading: const CircleAvatar(
+                        backgroundColor: Colors.red,
+                        radius: 14,
+                        child: Icon(Icons.folder_open,
+                            color: Colors.white, size: 15)),
+                    title: Text(subName,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 13)),
+                    subtitle: Text('Total: ₹${subTotal.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 11)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          onTap: () => _showEditSubCategoryDialog(subName),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(Icons.edit,
+                                size: 16, color: Colors.blue),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () async {
+                            final ok = await _confirmDeleteDialog(
+                                context,
+                                'Confirm Delete',
+                                'Delete "$subName" under ${widget.categoryPath}?');
+                            if (!ok) return;
+                            setState(() {
+                              _removeChildFromPath(
+                                  widget.categoryPath, subName);
+                            });
+                            await _saveFinancePrefs();
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(Icons.delete,
+                                size: 16, color: Colors.red),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_forward_ios,
+                            size: 13, color: Colors.grey),
+                      ],
+                    ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ExpenseCategoryDetailScreen(
+                            categoryData: widget.categoryData,
+                            categoryPath: nextPath,
+                            fromDateStr: widget.fromDateStr,
+                            toDateStr: widget.toDateStr,
+                          ),
+                        ),
+                      ).then((_) async {
+                        await _saveFinancePrefs();
+                        setState(() {});
+                      });
+                    },
+                  ),
+                );
+              }),
+            ],
             const SizedBox(height: 6),
             Expanded(
               child: personsMap.isEmpty
                   ? const Center(
-                      child: Text('No persons found for this category.'))
+                      child: Text(
+                          'Tap Add Category or New Entry to record expenses.'))
                   : ListView(
                       children: personsMap.entries.map((entryGroup) {
                         String personName = entryGroup.key;
@@ -1822,7 +2050,7 @@ class _ExpenseCategoryDetailScreenState
                                 MaterialPageRoute(
                                   builder: (context) =>
                                       CategoryPersonEntriesScreen(
-                                    categoryName: widget.categoryData.name,
+                                    categoryName: widget.categoryPath,
                                     personName: personName,
                                     fromDateStr: widget.fromDateStr,
                                     toDateStr: widget.toDateStr,
@@ -1850,12 +2078,14 @@ class CategoryPersonEntriesScreen extends StatefulWidget {
   final String personName;
   final String? fromDateStr;
   final String? toDateStr;
+
   const CategoryPersonEntriesScreen(
       {super.key,
       required this.categoryName,
       required this.personName,
       this.fromDateStr,
       this.toDateStr});
+
   @override
   State<CategoryPersonEntriesScreen> createState() =>
       _CategoryPersonEntriesScreenState();
@@ -1863,90 +2093,16 @@ class CategoryPersonEntriesScreen extends StatefulWidget {
 
 class _CategoryPersonEntriesScreenState
     extends State<CategoryPersonEntriesScreen> {
-  Future<void> _saveDataToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    var personsData = globalPersons
-        .map((p) => {
-              'id': p.id,
-              'name': p.name,
-              'bankAccounts': p.bankAccounts,
-              'entries': p.entries
-                  .map((e) => {
-                        'id': e.id,
-                        'title': e.title,
-                        'amount': e.amount,
-                        'person': e.person,
-                        'category': e.category,
-                        'depositAccount': e.depositAccount,
-                        'date': e.date,
-                        'description': e.description,
-                      })
-                  .toList(),
-            })
-        .toList();
-    var categoriesData = globalExpenseCategories
-        .map((c) => {
-              'name': c.name,
-              'subCategories': c.subCategories,
-            })
-        .toList();
-    await prefs.setString('saved_global_persons', jsonEncode(personsData));
-    await prefs.setString('saved_expense_categories', jsonEncode(categoriesData));
-  }
-
-  DateTime? _parseDate(String text) {
-    try {
-      List<String> parts = text.trim().split('-');
-      if (parts.length == 3) {
-        int day = int.parse(parts[0]);
-        int month = int.parse(parts[1]);
-        int year = int.parse(parts[2]);
-        return DateTime(year, month, day);
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  bool _isDateInRange(String dateStr) {
-    if ((widget.fromDateStr == null || widget.fromDateStr!.trim().isEmpty) &&
-        (widget.toDateStr == null || widget.toDateStr!.trim().isEmpty)) {
-      return true;
-    }
-    DateTime? entryDate = _parseDate(dateStr);
-    if (entryDate == null) return true;
-    DateTime? fDate = _parseDate(widget.fromDateStr ?? '');
-    DateTime? tDate = _parseDate(widget.toDateStr ?? '');
-    if (fDate != null) {
-      DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
-      if (entryDate.isBefore(start)) return false;
-    }
-    if (tDate != null) {
-      DateTime end = DateTime(tDate.year, tDate.month, tDate.day, 23, 59, 59);
-      if (entryDate.isAfter(end)) return false;
-    }
-    return true;
-  }
-
-  bool _isExpenseEntry(FinanceItem entry) {
-    bool isJournalOrTransfer =
-        entry.category.toLowerCase().contains('journal') ||
-            entry.category.toLowerCase().contains('transfer');
-    return (entry.amount < 0 || entry.amount == 0.0) && !isJournalOrTransfer;
-  }
-
   void _openEditDialog(FinanceItem entry) {
+    final availablePersons = _getCombinedPersons();
     String selectedExpensePerson = entry.person;
-    String selectedCategoryName = widget.categoryName;
-    String selectedSubCategory = '';
-    if (entry.category.contains(' - ')) {
-      selectedSubCategory = entry.category.split(' - ').last;
-    }
+    String selectedCategoryName = entry.category;
     String selectedWhoPaid = widget.personName;
     if (entry.description.contains("Paid by ")) {
       try {
         String payerName =
             entry.description.split("Paid by ")[1].split(" | ")[0].trim();
-        if (globalPersons.any((p) => p.name == payerName)) {
+        if (availablePersons.any((p) => p.name == payerName)) {
           selectedWhoPaid = payerName;
         }
       } catch (_) {}
@@ -1959,177 +2115,116 @@ class _CategoryPersonEntriesScreenState
             : entry.description);
     final amountController =
         TextEditingController(text: entry.amount.abs().toString());
+
     showDialog(
       context: context,
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            PersonData payerPerson = globalPersons.firstWhere(
+            final currentPersons = _getCombinedPersons();
+            final categoryOptions =
+                _collectAllCategoryOptions(ensureInclude: selectedCategoryName);
+            if (!categoryOptions.contains(selectedCategoryName) &&
+                categoryOptions.isNotEmpty) {
+              selectedCategoryName = categoryOptions.first;
+            }
+            PersonData payerPerson = currentPersons.firstWhere(
               (p) => p.name == selectedWhoPaid,
-              orElse: () => globalPersons.isNotEmpty
-                  ? globalPersons.first
+              orElse: () => currentPersons.isNotEmpty
+                  ? currentPersons.first
                   : PersonData(
                       id: '0', name: 'Default', bankAccounts: [], entries: []),
             );
-
             bool hasBankAccounts = payerPerson.bankAccounts.isNotEmpty;
             List<String> accounts = ['Cash', ...payerPerson.bankAccounts];
             if (!hasBankAccounts || !accounts.contains(selectedAccount)) {
               selectedAccount = 'Cash';
             }
-            ExpenseCategoryData currentCatObj =
-                globalExpenseCategories.firstWhere(
-              (c) => c.name == selectedCategoryName,
-              orElse: () => ExpenseCategoryData(
-                  name: selectedCategoryName, subCategories: []),
-            );
-            bool hasSubCategories = currentCatObj.subCategories.isNotEmpty;
-            List<String> subCats = currentCatObj.subCategories;
-            if (hasSubCategories && subCats.isNotEmpty) {
-              if (!subCats.contains(selectedSubCategory)) {
-                selectedSubCategory = subCats.first;
-              }
-            } else {
-              selectedSubCategory = '';
-            }
             return AlertDialog(
-              title: Text('Edit Expense Entry (${entry.category})'),
+              title: Text('Edit Entry (${entry.category})'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: globalPersons.any(
-                                    (p) => p.name == selectedExpensePerson)
-                                ? selectedExpensePerson
-                                : (globalPersons.isNotEmpty
-                                    ? globalPersons.first.name
-                                    : null),
-                            decoration: const InputDecoration(
-                                labelText: 'Expense Person (Statement)',
-                                border: OutlineInputBorder()),
-                            items: globalPersons
-                                .map((p) => DropdownMenuItem(
-                                    value: p.name, child: Text(p.name)))
-                                .toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                if (val != null) selectedExpensePerson = val;
-                              });
-                            },
-                          ),
-                        ),
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: categoryOptions.contains(selectedCategoryName)
+                          ? selectedCategoryName
+                          : null,
+                      decoration: const InputDecoration(
+                          labelText: 'Category', border: OutlineInputBorder()),
+                      items: categoryOptions
+                          .map((cat) => DropdownMenuItem(
+                              value: cat,
+                              child: Text(cat,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13))))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            selectedCategoryName = val;
+                          });
+                        }
+                      },
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: selectedCategoryName,
-                            decoration: const InputDecoration(
-                                labelText: 'Expense Category',
-                                border: OutlineInputBorder()),
-                            items: globalExpenseCategories
-                                .map((c) => DropdownMenuItem(
-                                    value: c.name, child: Text(c.name)))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setDialogState(() {
-                                  selectedCategoryName = val;
-                                  ExpenseCategoryData catObj =
-                                      globalExpenseCategories.firstWhere(
-                                          (c) => c.name == val,
-                                          orElse: () => currentCatObj);
-                                  if (catObj.subCategories.isNotEmpty) {
-                                    selectedSubCategory =
-                                        catObj.subCategories.first;
-                                  } else {
-                                    selectedSubCategory = '';
-                                  }
-                                });
-                              }
-                            },
-                          ),
-                        ),
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: currentPersons
+                              .any((p) => p.name == selectedExpensePerson)
+                          ? selectedExpensePerson
+                          : (currentPersons.isNotEmpty
+                              ? currentPersons.first.name
+                              : null),
+                      decoration: const InputDecoration(
+                          labelText: 'Expense Person',
+                          border: OutlineInputBorder()),
+                      items: currentPersons
+                          .map((p) => DropdownMenuItem(
+                              value: p.name, child: Text(p.name)))
+                          .toList(),
+                      onChanged: (val) {
+                        setDialogState(() {
+                          if (val != null) selectedExpensePerson = val;
+                        });
+                      },
                     ),
-                    if (hasSubCategories) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: subCats.contains(selectedSubCategory)
-                                  ? selectedSubCategory
-                                  : subCats.first,
-                              decoration: const InputDecoration(
-                                  labelText: 'Sub Category',
-                                  border: OutlineInputBorder()),
-                              items: subCats
-                                  .map((s) => DropdownMenuItem(
-                                      value: s, child: Text(s)))
-                                  .toList(),
-                              onChanged: (val) => setDialogState(
-                                  () => selectedSubCategory = val!),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: globalPersons
-                                    .any((p) => p.name == selectedWhoPaid)
-                                ? selectedWhoPaid
-                                : (globalPersons.isNotEmpty
-                                    ? globalPersons.first.name
-                                    : null),
-                            decoration: const InputDecoration(
-                                labelText: 'Who Paid (Deduction Target)',
-                                border: OutlineInputBorder()),
-                            items: globalPersons
-                                .map((p) => DropdownMenuItem(
-                                    value: p.name, child: Text(p.name)))
-                                .toList(),
-                            onChanged: (val) {
-                              setDialogState(() {
-                                if (val != null) {
-                                  selectedWhoPaid = val;
-                                  selectedAccount = 'Cash';
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: currentPersons
+                              .any((p) => p.name == selectedWhoPaid)
+                          ? selectedWhoPaid
+                          : (currentPersons.isNotEmpty
+                              ? currentPersons.first.name
+                              : null),
+                      decoration: const InputDecoration(
+                          labelText: 'Who Paid',
+                          border: OutlineInputBorder()),
+                      items: currentPersons
+                          .map((p) => DropdownMenuItem(
+                              value: p.name, child: Text(p.name)))
+                          .toList(),
+                      onChanged: (val) {
+                        setDialogState(() {
+                          if (val != null) {
+                            selectedWhoPaid = val;
+                            selectedAccount = 'Cash';
+                          }
+                        });
+                      },
                     ),
                     if (hasBankAccounts) ...[
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: selectedAccount,
-                              decoration: const InputDecoration(
-                                  labelText: 'Paid From Account / Cash',
-                                  border: OutlineInputBorder()),
-                              items: accounts
-                                  .map((a) => DropdownMenuItem(
-                                      value: a, child: Text(a)))
-                                  .toList(),
-                              onChanged: (val) =>
-                                  setDialogState(() => selectedAccount = val!),
-                            ),
-                          ),
-                        ],
+                      DropdownButtonFormField<String>(
+                        value: selectedAccount,
+                        decoration: const InputDecoration(
+                            labelText: 'Account / Cash',
+                            border: OutlineInputBorder()),
+                        items: accounts
+                            .map((a) =>
+                                DropdownMenuItem(value: a, child: Text(a)))
+                            .toList(),
+                        onChanged: (val) =>
+                            setDialogState(() => selectedAccount = val!),
                       ),
                     ],
                     const SizedBox(height: 12),
@@ -2142,7 +2237,7 @@ class _CategoryPersonEntriesScreenState
                     TextField(
                         controller: descController,
                         decoration: const InputDecoration(
-                            labelText: 'Description / Narration',
+                            labelText: 'Description',
                             border: OutlineInputBorder())),
                     const SizedBox(height: 12),
                     TextField(
@@ -2166,22 +2261,31 @@ class _CategoryPersonEntriesScreenState
                     if (amountController.text.trim().isNotEmpty) {
                       double amt =
                           double.tryParse(amountController.text.trim()) ?? 0.0;
-                      String fullCategoryName = selectedSubCategory.isEmpty
-                          ? selectedCategoryName
-                          : "$selectedCategoryName - $selectedSubCategory";
+                      final targetCat = selectedCategoryName.trim();
                       setState(() {
                         for (var p in globalPersons) {
                           p.entries.removeWhere((e) => e.id == entry.id);
                         }
-                        PersonData payerTarget = globalPersons
-                            .firstWhere((p) => p.name == selectedWhoPaid);
+                        PersonData payerTarget = globalPersons.firstWhere(
+                          (p) => p.name == selectedWhoPaid,
+                          orElse: () {
+                            final created = PersonData(
+                              id: DateTime.now().toString(),
+                              name: selectedWhoPaid,
+                              bankAccounts: [],
+                              entries: [],
+                            );
+                            globalPersons.add(created);
+                            return created;
+                          },
+                        );
                         payerTarget.entries.add(
                           FinanceItem(
                             id: entry.id,
-                            title: fullCategoryName,
+                            title: targetCat,
                             amount: -amt.abs(),
                             person: selectedExpensePerson,
-                            category: fullCategoryName,
+                            category: targetCat,
                             depositAccount:
                                 hasBankAccounts ? selectedAccount : 'Cash',
                             date: dateController.text.trim(),
@@ -2190,8 +2294,9 @@ class _CategoryPersonEntriesScreenState
                           ),
                         );
                       });
-                      await _saveDataToPrefs();
+                      await _saveFinancePrefs();
                       Navigator.pop(context);
+                      setState(() {});
                     }
                   },
                   child: const Text('Save'),
@@ -2209,8 +2314,9 @@ class _CategoryPersonEntriesScreenState
     List<FinanceItem> entries = [];
     for (var p in globalPersons) {
       for (var e in p.entries) {
-        if (_isExpenseEntry(e) &&
-            _isDateInRange(e.date) &&
+        if (_isFinanceExpenseEntry(e) &&
+            _isFinanceDateInRange(
+                e.date, widget.fromDateStr, widget.toDateStr) &&
             e.person == widget.personName) {
           if (e.category == widget.categoryName ||
               e.category.startsWith("${widget.categoryName} -")) {
@@ -2220,6 +2326,7 @@ class _CategoryPersonEntriesScreenState
       }
     }
     double total = entries.fold(0.0, (sum, item) => sum + item.amount.abs());
+
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.personName} - ${widget.categoryName}',
@@ -2289,13 +2396,17 @@ class _CategoryPersonEntriesScreenState
                                             color: Colors.blue, size: 16))),
                                 InkWell(
                                   onTap: () async {
+                                    final confirmed =
+                                        await _confirmDeleteEntry(
+                                            context, entry);
+                                    if (!confirmed) return;
                                     setState(() {
                                       for (var p in globalPersons) {
                                         p.entries
                                             .removeWhere((e) => e.id == entry.id);
                                       }
                                     });
-                                    await _saveDataToPrefs();
+                                    await _saveFinancePrefs();
                                   },
                                   child: const Padding(
                                       padding: EdgeInsets.all(4),
@@ -2321,85 +2432,16 @@ class ExpensePersonDetailScreen extends StatefulWidget {
   final PersonData person;
   final String? fromDateStr;
   final String? toDateStr;
+
   const ExpensePersonDetailScreen(
       {super.key, required this.person, this.fromDateStr, this.toDateStr});
+
   @override
   State<ExpensePersonDetailScreen> createState() =>
       _ExpensePersonDetailScreenState();
 }
 
 class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
-  Future<void> _saveDataToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    var personsData = globalPersons
-        .map((p) => {
-              'id': p.id,
-              'name': p.name,
-              'bankAccounts': p.bankAccounts,
-              'entries': p.entries
-                  .map((e) => {
-                        'id': e.id,
-                        'title': e.title,
-                        'amount': e.amount,
-                        'person': e.person,
-                        'category': e.category,
-                        'depositAccount': e.depositAccount,
-                        'date': e.date,
-                        'description': e.description,
-                      })
-                  .toList(),
-            })
-        .toList();
-    var categoriesData = globalExpenseCategories
-        .map((c) => {
-              'name': c.name,
-              'subCategories': c.subCategories,
-            })
-        .toList();
-    await prefs.setString('saved_global_persons', jsonEncode(personsData));
-    await prefs.setString('saved_expense_categories', jsonEncode(categoriesData));
-  }
-
-  DateTime? _parseDate(String text) {
-    try {
-      List<String> parts = text.trim().split('-');
-      if (parts.length == 3) {
-        int day = int.parse(parts[0]);
-        int month = int.parse(parts[1]);
-        int year = int.parse(parts[2]);
-        return DateTime(year, month, day);
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  bool _isDateInRange(String dateStr) {
-    if ((widget.fromDateStr == null || widget.fromDateStr!.trim().isEmpty) &&
-        (widget.toDateStr == null || widget.toDateStr!.trim().isEmpty)) {
-      return true;
-    }
-    DateTime? entryDate = _parseDate(dateStr);
-    if (entryDate == null) return true;
-    DateTime? fDate = _parseDate(widget.fromDateStr ?? '');
-    DateTime? tDate = _parseDate(widget.toDateStr ?? '');
-    if (fDate != null) {
-      DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
-      if (entryDate.isBefore(start)) return false;
-    }
-    if (tDate != null) {
-      DateTime end = DateTime(tDate.year, tDate.month, tDate.day, 23, 59, 59);
-      if (entryDate.isAfter(end)) return false;
-    }
-    return true;
-  }
-
-  bool _isExpenseEntry(FinanceItem entry) {
-    bool isJournalOrTransfer =
-        entry.category.toLowerCase().contains('journal') ||
-            entry.category.toLowerCase().contains('transfer');
-    return entry.amount < 0 && !isJournalOrTransfer;
-  }
-
   void _showAddBankDialog() {
     final controller = TextEditingController();
     showDialog(
@@ -2421,9 +2463,12 @@ class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
             onPressed: () async {
               if (controller.text.trim().isNotEmpty) {
                 setState(() {
+                  if (!globalPersons.contains(widget.person)) {
+                    globalPersons.add(widget.person);
+                  }
                   widget.person.bankAccounts.add(controller.text.trim());
                 });
-                await _saveDataToPrefs();
+                await _saveFinancePrefs();
                 Navigator.pop(context);
               }
             },
@@ -2439,8 +2484,9 @@ class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
     List<FinanceItem> displayExpenseEntries = [];
     for (var p in globalPersons) {
       for (var e in p.entries) {
-        if (_isExpenseEntry(e) &&
-            _isDateInRange(e.date) &&
+        if (_isFinanceExpenseEntry(e) &&
+            _isFinanceDateInRange(
+                e.date, widget.fromDateStr, widget.toDateStr) &&
             e.person == widget.person.name) {
           displayExpenseEntries.add(e);
         }
@@ -2449,13 +2495,11 @@ class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
     Map<String, List<FinanceItem>> categoriesMap = {};
     for (var entry in displayExpenseEntries) {
       String baseCat = entry.category.split(' - ')[0];
-      if (!categoriesMap.containsKey(baseCat)) {
-        categoriesMap[baseCat] = [];
-      }
-      categoriesMap[baseCat]!.add(entry);
+      categoriesMap.putIfAbsent(baseCat, () => []).add(entry);
     }
     double personTotalExpense =
         displayExpenseEntries.fold(0.0, (sum, item) => sum + item.amount.abs());
+
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.person.name}\'s Categories',

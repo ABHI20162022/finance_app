@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // --- Models ---
 class ReminderEntry {
@@ -19,6 +21,26 @@ class ReminderEntry {
     required this.reminderDateTime,
     this.repeatOption = 'None',
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'entryDate': entryDate,
+        'description': description,
+        'daysBefore': daysBefore,
+        'triggerTime': triggerTime,
+        'reminderDateTime': reminderDateTime,
+        'repeatOption': repeatOption,
+      };
+
+  factory ReminderEntry.fromJson(Map<String, dynamic> json) => ReminderEntry(
+        id: json['id']?.toString() ?? '',
+        entryDate: json['entryDate']?.toString() ?? '',
+        description: json['description']?.toString() ?? '',
+        daysBefore: json['daysBefore']?.toString() ?? '',
+        triggerTime: json['triggerTime']?.toString() ?? '08:00',
+        reminderDateTime: json['reminderDateTime']?.toString() ?? '',
+        repeatOption: json['repeatOption']?.toString() ?? 'None',
+      );
 }
 
 class InfoEntry {
@@ -33,6 +55,20 @@ class InfoEntry {
     required this.description,
     required this.infoDate,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'entryDate': entryDate,
+        'description': description,
+        'infoDate': infoDate,
+      };
+
+  factory InfoEntry.fromJson(Map<String, dynamic> json) => InfoEntry(
+        id: json['id']?.toString() ?? '',
+        entryDate: json['entryDate']?.toString() ?? '',
+        description: json['description']?.toString() ?? '',
+        infoDate: json['infoDate']?.toString() ?? '',
+      );
 }
 
 class SubInformation {
@@ -48,6 +84,104 @@ class SubInformation {
     List<InfoEntry>? entries,
   })  : subCategories = subCategories ?? [],
         entries = entries ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'subCategories': subCategories.map((s) => s.toJson()).toList(),
+        'entries': entries.map((e) => e.toJson()).toList(),
+      };
+
+  factory SubInformation.fromJson(Map<String, dynamic> json) => SubInformation(
+        id: json['id']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        subCategories: (json['subCategories'] as List? ?? [])
+            .map((s) => SubInformation.fromJson(Map<String, dynamic>.from(s)))
+            .toList(),
+        entries: (json['entries'] as List? ?? [])
+            .map((e) => InfoEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
+
+// --- Local Storage Helpers ---
+const String _kRemindersStorageKey = 'saved_reminders_v1';
+const String _kGeneralSubInfoStorageKey = 'saved_general_sub_info_v1';
+const String _kGeneralRootEntriesStorageKey = 'saved_general_root_entries_v1';
+
+Future<void> saveRemindersInfoToPrefs({
+  required List<ReminderEntry> reminders,
+  required List<SubInformation> subInfoList,
+  required List<InfoEntry> rootEntries,
+}) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(
+    _kRemindersStorageKey,
+    jsonEncode(reminders.map((r) => r.toJson()).toList()),
+  );
+  await prefs.setString(
+    _kGeneralSubInfoStorageKey,
+    jsonEncode(subInfoList.map((s) => s.toJson()).toList()),
+  );
+  await prefs.setString(
+    _kGeneralRootEntriesStorageKey,
+    jsonEncode(rootEntries.map((e) => e.toJson()).toList()),
+  );
+}
+
+class _LoadedRemindersInfoData {
+  final List<ReminderEntry> reminders;
+  final List<SubInformation> subInfoList;
+  final List<InfoEntry> rootEntries;
+
+  const _LoadedRemindersInfoData({
+    required this.reminders,
+    required this.subInfoList,
+    required this.rootEntries,
+  });
+}
+
+Future<_LoadedRemindersInfoData> loadRemindersInfoFromPrefs() async {
+  final prefs = await SharedPreferences.getInstance();
+
+  List<ReminderEntry> loadedReminders = [];
+  final rawReminders = prefs.getString(_kRemindersStorageKey);
+  if (rawReminders != null && rawReminders.isNotEmpty) {
+    try {
+      final List<dynamic> decoded = jsonDecode(rawReminders);
+      loadedReminders = decoded
+          .map((item) => ReminderEntry.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (_) {}
+  }
+
+  List<SubInformation> loadedSubInfo = [];
+  final rawSubInfo = prefs.getString(_kGeneralSubInfoStorageKey);
+  if (rawSubInfo != null && rawSubInfo.isNotEmpty) {
+    try {
+      final List<dynamic> decoded = jsonDecode(rawSubInfo);
+      loadedSubInfo = decoded
+          .map((item) => SubInformation.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (_) {}
+  }
+
+  List<InfoEntry> loadedRootEntries = [];
+  final rawEntries = prefs.getString(_kGeneralRootEntriesStorageKey);
+  if (rawEntries != null && rawEntries.isNotEmpty) {
+    try {
+      final List<dynamic> decoded = jsonDecode(rawEntries);
+      loadedRootEntries = decoded
+          .map((item) => InfoEntry.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (_) {}
+  }
+
+  return _LoadedRemindersInfoData(
+    reminders: loadedReminders,
+    subInfoList: loadedSubInfo,
+    rootEntries: loadedRootEntries,
+  );
 }
 
 class RemindersInfoScreen extends StatefulWidget {
@@ -61,6 +195,39 @@ class _RemindersInfoScreenState extends State<RemindersInfoScreen> {
   List<SubInformation> rootGeneralInfo = [];
   List<InfoEntry> rootEntries = [];
   List<ReminderEntry> reminderEntries = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final loaded = await loadRemindersInfoFromPrefs();
+    if (!mounted) return;
+    setState(() {
+      reminderEntries
+        ..clear()
+        ..addAll(loaded.reminders);
+      rootGeneralInfo
+        ..clear()
+        ..addAll(loaded.subInfoList);
+      rootEntries
+        ..clear()
+        ..addAll(loaded.rootEntries);
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _persistChanges() async {
+    await saveRemindersInfoToPrefs(
+      reminders: reminderEntries,
+      subInfoList: rootGeneralInfo,
+      rootEntries: rootEntries,
+    );
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,22 +248,23 @@ class _RemindersInfoScreenState extends State<RemindersInfoScreen> {
             ],
           ),
         ),
-        body: TabBarView(
-          children: [
-            // 1. Reminders Tab
-            RemindersContentSection(
-              remindersList: reminderEntries,
-              onStateChanged: () => setState(() {}),
-            ),
-
-            // 2. General Information Tab
-            GeneralInfoContent(
-              subInfoList: rootGeneralInfo,
-              entriesList: rootEntries,
-              onStateChanged: () => setState(() {}),
-            ),
-          ],
-        ),
+        body: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                children: [
+                  // 1. Reminders Tab
+                  RemindersContentSection(
+                    remindersList: reminderEntries,
+                    onStateChanged: _persistChanges,
+                  ),
+                  // 2. General Information Tab
+                  GeneralInfoContent(
+                    subInfoList: rootGeneralInfo,
+                    entriesList: rootEntries,
+                    onStateChanged: _persistChanges,
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -107,7 +275,7 @@ class _RemindersInfoScreenState extends State<RemindersInfoScreen> {
 // -------------------------------------------------------------
 class RemindersContentSection extends StatefulWidget {
   final List<ReminderEntry> remindersList;
-  final VoidCallback onStateChanged;
+  final Future<void> Function() onStateChanged;
 
   const RemindersContentSection({
     super.key,
@@ -136,7 +304,6 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
     final TextEditingController reminderDateTimeController = TextEditingController(
       text: existingReminder?.reminderDateTime ?? '${_getTodayDateString()} 08:00',
     );
-
     String selectedRepeat = existingReminder?.repeatOption ?? 'None';
     List<String> repeatOptions = ['None', 'Every Day', 'Every Week', 'Every Month', 'Every Year'];
 
@@ -227,10 +394,10 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
                   child: const Text('Cancel'),
                 ),
                 ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     if (descController.text.trim().isNotEmpty) {
-                      String finalTime = timeController.text.trim().isEmpty ? '08:00' : timeController.text.trim();
-
+                      String finalTime =
+                          timeController.text.trim().isEmpty ? '08:00' : timeController.text.trim();
                       setState(() {
                         if (existingReminder == null) {
                           widget.remindersList.add(
@@ -253,8 +420,8 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
                           existingReminder.repeatOption = selectedRepeat;
                         }
                       });
-                      widget.onStateChanged();
-                      Navigator.pop(context);
+                      await widget.onStateChanged();
+                      if (context.mounted) Navigator.pop(context);
                     }
                   },
                   child: Text(existingReminder == null ? 'Save' : 'Update'),
@@ -283,7 +450,10 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo.shade600, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.indigo.shade600,
+                    foregroundColor: Colors.white,
+                  ),
                   icon: const Icon(Icons.add_alarm, size: 20),
                   label: const Text('Add Entry'),
                   onPressed: () => _showReminderDialog(),
@@ -314,20 +484,29 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
                           backgroundColor: Colors.indigo.shade100,
                           child: Icon(Icons.notifications_active, color: Colors.indigo.shade700),
                         ),
-                        title: Text(item.description, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                        title: Text(
+                          item.description,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
                         subtitle: Padding(
                           padding: const EdgeInsets.only(top: 4.0),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('⏰ Target: ${item.reminderDateTime}', style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.indigo)),
+                              Text(
+                                '⏰ Target: ${item.reminderDateTime}',
+                                style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.indigo),
+                              ),
                               const SizedBox(height: 2),
                               Text(
                                 '📅 Entry: ${item.entryDate}${item.daysBefore.isNotEmpty ? ' | Before: ${item.daysBefore}' : ''} | Time: ${item.triggerTime}',
                                 style: const TextStyle(fontSize: 12, color: Colors.grey),
                               ),
                               if (item.repeatOption != 'None')
-                                Text('🔁 Repeat: ${item.repeatOption}', style: const TextStyle(fontSize: 12, color: Colors.teal, fontWeight: FontWeight.bold)),
+                                Text(
+                                  '🔁 Repeat: ${item.repeatOption}',
+                                  style: const TextStyle(fontSize: 12, color: Colors.teal, fontWeight: FontWeight.bold),
+                                ),
                             ],
                           ),
                         ),
@@ -340,11 +519,11 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete, color: Colors.red, size: 20),
-                              onPressed: () {
+                              onPressed: () async {
                                 setState(() {
                                   widget.remindersList.removeAt(index);
                                 });
-                                widget.onStateChanged();
+                                await widget.onStateChanged();
                               },
                             ),
                           ],
@@ -365,7 +544,7 @@ class _RemindersContentSectionState extends State<RemindersContentSection> {
 class GeneralInfoContent extends StatefulWidget {
   final List<SubInformation> subInfoList;
   final List<InfoEntry> entriesList;
-  final VoidCallback onStateChanged;
+  final Future<void> Function() onStateChanged;
 
   const GeneralInfoContent({
     super.key,
@@ -383,7 +562,6 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
     final TextEditingController titleController = TextEditingController(
       text: existingSub?.title ?? '',
     );
-
     showDialog(
       context: context,
       builder: (context) {
@@ -402,7 +580,7 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () {
+              onPressed: () async {
                 if (titleController.text.trim().isNotEmpty) {
                   setState(() {
                     if (existingSub == null) {
@@ -416,8 +594,8 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                       existingSub.title = titleController.text.trim();
                     }
                   });
-                  widget.onStateChanged();
-                  Navigator.pop(context);
+                  await widget.onStateChanged();
+                  if (context.mounted) Navigator.pop(context);
                 }
               },
               child: Text(existingSub == null ? 'Add' : 'Update'),
@@ -438,7 +616,6 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
     final TextEditingController infoDateController = TextEditingController(
       text: existingEntry?.infoDate ?? _getTodayDateString(),
     );
-
     showDialog(
       context: context,
       builder: (context) {
@@ -484,7 +661,7 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () {
+              onPressed: () async {
                 if (descController.text.trim().isNotEmpty) {
                   setState(() {
                     if (existingEntry == null) {
@@ -502,8 +679,8 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                       existingEntry.infoDate = infoDateController.text.trim();
                     }
                   });
-                  widget.onStateChanged();
-                  Navigator.pop(context);
+                  await widget.onStateChanged();
+                  if (context.mounted) Navigator.pop(context);
                 }
               },
               child: Text(existingEntry == null ? 'Save' : 'Update'),
@@ -530,7 +707,10 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo.shade600, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.indigo.shade600,
+                    foregroundColor: Colors.white,
+                  ),
                   icon: const Icon(Icons.create_new_folder, size: 18),
                   label: const Text('Add Sub Info'),
                   onPressed: () => _showSubInfoDialog(),
@@ -539,7 +719,10 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
               const SizedBox(width: 8),
               Expanded(
                 child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.teal.shade600, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.teal.shade600,
+                    foregroundColor: Colors.white,
+                  ),
                   icon: const Icon(Icons.add_task, size: 18),
                   label: const Text('Add Entry'),
                   onPressed: () => _showEntryDialog(),
@@ -553,7 +736,10 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
             padding: const EdgeInsets.all(12),
             children: [
               if (widget.subInfoList.isNotEmpty) ...[
-                const Text('📁 Sub Information', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.indigo)),
+                const Text(
+                  '📁 Sub Information',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.indigo),
+                ),
                 const SizedBox(height: 6),
                 ...widget.subInfoList.map((subItem) {
                   return Card(
@@ -561,7 +747,9 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                     child: ListTile(
                       leading: const Icon(Icons.folder, color: Colors.indigo),
                       title: Text(subItem.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('Sub-categories: ${subItem.subCategories.length} | Entries: ${subItem.entries.length}'),
+                      subtitle: Text(
+                        'Sub-categories: ${subItem.subCategories.length} | Entries: ${subItem.entries.length}',
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -571,11 +759,11 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete, color: Colors.red, size: 20),
-                            onPressed: () {
+                            onPressed: () async {
                               setState(() {
                                 widget.subInfoList.remove(subItem);
                               });
-                              widget.onStateChanged();
+                              await widget.onStateChanged();
                             },
                           ),
                           const Icon(Icons.arrow_forward_ios, size: 16),
@@ -587,9 +775,9 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                           MaterialPageRoute(
                             builder: (context) => SubInformationDetailPage(
                               subInfo: subItem,
-                              onStateChanged: () {
+                              onStateChanged: () async {
                                 setState(() {});
-                                widget.onStateChanged();
+                                await widget.onStateChanged();
                               },
                             ),
                           ),
@@ -600,7 +788,10 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                 }).toList(),
                 const SizedBox(height: 16),
               ],
-              const Text('📝 Entries List', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.teal)),
+              const Text(
+                '📝 Entries List',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.teal),
+              ),
               const SizedBox(height: 6),
               if (widget.subInfoList.isEmpty && widget.entriesList.isEmpty)
                 const Padding(
@@ -624,14 +815,20 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                     margin: const EdgeInsets.only(bottom: 8),
                     elevation: 2,
                     child: ListTile(
-                      title: Text(entry.description, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      title: Text(
+                        entry.description,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
                       subtitle: Padding(
                         padding: const EdgeInsets.only(top: 4.0),
                         child: Row(
                           children: [
                             Text('📅 Entry Date: ${entry.entryDate}', style: const TextStyle(fontSize: 12)),
                             const SizedBox(width: 10),
-                            Text('ℹ️ Info Date: ${entry.infoDate}', style: const TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                            Text(
+                              'ℹ️ Info Date: ${entry.infoDate}',
+                              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+                            ),
                           ],
                         ),
                       ),
@@ -644,11 +841,11 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete, color: Colors.red, size: 20),
-                            onPressed: () {
+                            onPressed: () async {
                               setState(() {
                                 widget.entriesList.remove(entry);
                               });
-                              widget.onStateChanged();
+                              await widget.onStateChanged();
                             },
                           ),
                         ],
@@ -669,7 +866,7 @@ class _GeneralInfoContentState extends State<GeneralInfoContent> {
 // -------------------------------------------------------------
 class SubInformationDetailPage extends StatefulWidget {
   final SubInformation subInfo;
-  final VoidCallback onStateChanged;
+  final Future<void> Function() onStateChanged;
 
   const SubInformationDetailPage({
     super.key,
@@ -693,7 +890,10 @@ class _SubInformationDetailPageState extends State<SubInformationDetailPage> {
       body: GeneralInfoContent(
         subInfoList: widget.subInfo.subCategories,
         entriesList: widget.subInfo.entries,
-        onStateChanged: widget.onStateChanged,
+        onStateChanged: () async {
+          setState(() {});
+          await widget.onStateChanged();
+        },
       ),
     );
   }

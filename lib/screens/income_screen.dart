@@ -5,7 +5,6 @@ import '../models/finance_model.dart';
 /// to reload Income & shared Person/Category data from SharedPreferences.
 Future<void> loadIncomeScreenData() async {
   await loadFinanceDataFromPrefs();
-
   if (globalPersons.isEmpty) {
     globalPersons.add(PersonData(
       id: '1',
@@ -42,7 +41,6 @@ Future<void> loadIncomeScreenData() async {
       ],
     ));
   }
-
   if (globalIncomeCategories.isEmpty) {
     globalIncomeCategories.addAll(['Salary', 'Business', 'Rent', 'Other']);
   }
@@ -50,6 +48,7 @@ Future<void> loadIncomeScreenData() async {
 
 class IncomeScreen extends StatefulWidget {
   const IncomeScreen({super.key});
+
   @override
   State<IncomeScreen> createState() => _IncomeScreenState();
 }
@@ -109,10 +108,8 @@ class _IncomeScreenState extends State<IncomeScreen> {
     }
     DateTime? entryDate = _parseDate(dateStr);
     if (entryDate == null) return true;
-
     DateTime? fDate = _parseDate(fromDateController.text);
     DateTime? tDate = _parseDate(toDateController.text);
-
     if (fDate != null) {
       DateTime start = DateTime(fDate.year, fDate.month, fDate.day);
       if (entryDate.isBefore(start)) return false;
@@ -288,7 +285,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
     }
     String fromPerson = globalPersons.first.name;
     String toPerson = globalPersons[1].name;
-
     if (existingItem != null) {
       fromPerson = existingItem.person;
       if (existingItem.category.startsWith('Journal to ')) {
@@ -304,7 +300,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
           ? existingItem.date
           : "${DateTime.now().day.toString().padLeft(2, '0')}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().year}",
     );
-
     showDialog(
       context: context,
       builder: (context) {
@@ -414,14 +409,12 @@ class _IncomeScreenState extends State<IncomeScreen> {
                               .replaceAll('_dr', '')
                               .replaceAll('_cr', '')
                           : DateTime.now().millisecondsSinceEpoch.toString();
-
                       String dateNow = dateController.text.trim().isNotEmpty
                           ? dateController.text.trim()
                           : "${DateTime.now().day.toString().padLeft(2, '0')}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().year}";
                       String note = descController.text.trim();
                       String narration =
                           note.isNotEmpty ? note : 'Journal Adjustment';
-
                       PersonData sender =
                           globalPersons.firstWhere((p) => p.name == fromPerson);
                       sender.entries.add(
@@ -436,7 +429,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
                           description: narration,
                         ),
                       );
-
                       PersonData receiver =
                           globalPersons.firstWhere((p) => p.name == toPerson);
                       receiver.entries.add(
@@ -451,7 +443,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
                           description: narration,
                         ),
                       );
-
                       await _saveData();
                       if (mounted) {
                         Navigator.pop(context);
@@ -502,7 +493,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
             double absAmt = entry.amount.abs();
             pExpAll += absAmt;
             lifeTimeExpenses += absAmt;
-
             if (_isCreditCardEntry(entry)) {
               pExpAll -= absAmt;
               lifeTimeExpenses -= absAmt;
@@ -511,13 +501,17 @@ class _IncomeScreenState extends State<IncomeScreen> {
         }
       }
       double pNet = (pIncAll - pExpAll) + pTransAll;
-      if (pNet < 0) {
+      // Income లేనప్పుడు ఖర్చు పెడితే pNet మైనస్ అవుతుంది; తర్వాత Income వస్తే pNet పెరిగి మైనస్ తగ్గుతుంది
+      if (pNet < -0.0001) {
         totalNegativeBalance += pNet.abs();
       }
     }
 
     double netBalance = lifeTimeIncome - lifeTimeExpenses;
-    double combinedNetWithApp = netBalance + totalNegativeBalance;
+    // App వద్ద తగ్గే/పెరిగే అప్పు/లోటు విలువను స్పష్టంగా లెక్కించడానికి
+    double appDeficitBalance = totalNegativeBalance;
+    double combinedNetWithApp = netBalance + appDeficitBalance;
+
     return DefaultTabController(
       length: 3,
       child: Scaffold(
@@ -617,10 +611,10 @@ class _IncomeScreenState extends State<IncomeScreen> {
                                   color: Colors.white70, fontSize: 10)),
                           const SizedBox(height: 2),
                           Text(
-                            '₹${combinedNetWithApp.toStringAsFixed(0)}',
+                            '₹${combinedNetWithApp.toStringAsFixed(0)} (App: ₹${appDeficitBalance.toStringAsFixed(0)})',
                             style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 13,
+                                fontSize: 12,
                                 fontWeight: FontWeight.bold),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -631,7 +625,6 @@ class _IncomeScreenState extends State<IncomeScreen> {
                 ],
               ),
             ),
-
             // Date Filter Section + Search Input in standard Row
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -795,6 +788,7 @@ class IncomePersonsTab extends StatefulWidget {
   final String fromDateStr;
   final String toDateStr;
   final String searchQuery;
+
   const IncomePersonsTab({
     super.key,
     required this.isDateInRange,
@@ -805,6 +799,7 @@ class IncomePersonsTab extends StatefulWidget {
     required this.toDateStr,
     required this.searchQuery,
   });
+
   @override
   State<IncomePersonsTab> createState() => _IncomePersonsTabState();
 }
@@ -824,6 +819,7 @@ class _IncomePersonsTabState extends State<IncomePersonsTab> {
       }
       return true;
     }).toList();
+
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
@@ -864,7 +860,6 @@ class _IncomePersonsTabState extends State<IncomePersonsTab> {
                       double lifeTimeIncome = 0;
                       double lifeTimeExpense = 0;
                       double personTransferNet = 0;
-
                       for (var e in person.entries) {
                         if (widget.isDateInRange(e.date)) {
                           if (!_isTransferEntry(e) && e.amount > 0) {
@@ -956,6 +951,7 @@ class CategorySummaryItem {
   final String categoryName;
   final double totalAmount;
   final List<FinanceItem> entries;
+
   CategorySummaryItem(
       {required this.categoryName,
       required this.totalAmount,
@@ -966,6 +962,7 @@ class PersonSummaryItem {
   final String personName;
   final double totalAmount;
   final List<FinanceItem> entries;
+
   PersonSummaryItem(
       {required this.personName,
       required this.totalAmount,
@@ -980,6 +977,7 @@ class IncomeCategoriesTab extends StatefulWidget {
   final String fromDateStr;
   final String toDateStr;
   final String searchQuery;
+
   const IncomeCategoriesTab({
     super.key,
     required this.isDateInRange,
@@ -990,6 +988,7 @@ class IncomeCategoriesTab extends StatefulWidget {
     required this.toDateStr,
     required this.searchQuery,
   });
+
   @override
   State<IncomeCategoriesTab> createState() => _IncomeCategoriesTabState();
 }
@@ -1004,6 +1003,7 @@ class _IncomeCategoriesTabState extends State<IncomeCategoriesTab> {
       }
       return true;
     }).toList();
+
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
@@ -1129,6 +1129,7 @@ class IncomeCategoryDetailScreen extends StatefulWidget {
     this.fromDateStr,
     this.toDateStr,
   });
+
   @override
   State<IncomeCategoryDetailScreen> createState() =>
       _IncomeCategoryDetailScreenState();
@@ -1273,7 +1274,6 @@ class _IncomeCategoryDetailScreenState
     }
     String? selectedAccount =
         existingItem != null ? existingItem.depositAccount : null;
-
     final amountController = TextEditingController(
         text: existingItem != null ? existingItem.amount.toString() : '');
     final descController =
@@ -1292,7 +1292,6 @@ class _IncomeCategoryDetailScreenState
                 (p) => p.name == selectedPerson,
                 orElse: () => globalPersons.first);
             List<String> availableAccounts = currentPersonObj.bankAccounts;
-
             if (availableAccounts.isNotEmpty) {
               if (selectedAccount == null ||
                   !availableAccounts.contains(selectedAccount)) {
@@ -1393,7 +1392,6 @@ class _IncomeCategoryDetailScreenState
                     if (amt > 0) {
                       PersonData targetPerson = globalPersons
                           .firstWhere((p) => p.name == selectedPerson);
-
                       if (existingItem != null) {
                         for (var p in globalPersons) {
                           p.entries
@@ -1476,6 +1474,7 @@ class _IncomeCategoryDetailScreenState
     String screenTitle = widget.personName != null
         ? '${widget.personName} - ${widget.categoryName}'
         : '${widget.categoryName} Statement';
+
     return Scaffold(
       backgroundColor: Colors.grey.shade100,
       appBar: AppBar(
@@ -1662,8 +1661,10 @@ class IncomePersonDetailScreen extends StatefulWidget {
   final PersonData person;
   final String? fromDateStr;
   final String? toDateStr;
+
   const IncomePersonDetailScreen(
       {super.key, required this.person, this.fromDateStr, this.toDateStr});
+
   @override
   State<IncomePersonDetailScreen> createState() =>
       _IncomePersonDetailScreenState();
@@ -1880,6 +1881,7 @@ class _IncomePersonDetailScreenState extends State<IncomePersonDetailScreen> {
     });
     double totalJournalSum =
         personJournalEntries.fold(0.0, (sum, e) => sum + e.amount);
+
     return Scaffold(
       backgroundColor: Colors.grey.shade100,
       appBar: AppBar(
@@ -2108,6 +2110,7 @@ class TotalStatementTab extends StatefulWidget {
   final bool Function(String) isDateInRange;
   final bool Function(String) isDateBeforeFromDate;
   final String searchQuery;
+
   const TotalStatementTab({
     super.key,
     required this.fromDateStr,
@@ -2116,12 +2119,14 @@ class TotalStatementTab extends StatefulWidget {
     required this.isDateBeforeFromDate,
     required this.searchQuery,
   });
+
   @override
   State<TotalStatementTab> createState() => _TotalStatementTabState();
 }
 
 class _TotalStatementTabState extends State<TotalStatementTab> {
   String selectedPersonFilter = 'All';
+
   void _showExportDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -2221,15 +2226,14 @@ class _TotalStatementTabState extends State<TotalStatementTab> {
         }
       }
     }
-
     statementItems.sort((a, b) => a.date.compareTo(b.date));
-
     double currentBal = openingBalance;
     for (var item in statementItems) {
       currentBal += (item.creditAmount - item.debitAmount);
       item.runningBalance = currentBal;
     }
     double closingBalance = openingBalance + totalCredit - totalDebit;
+
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
@@ -2277,8 +2281,6 @@ class _TotalStatementTabState extends State<TotalStatementTab> {
             ],
           ),
           const SizedBox(height: 6),
-
-          // Header Row
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
@@ -2328,7 +2330,6 @@ class _TotalStatementTabState extends State<TotalStatementTab> {
               ],
             ),
           ),
-
           Expanded(
             child: ListView(
               children: [
@@ -2403,8 +2404,8 @@ class _TotalStatementTabState extends State<TotalStatementTab> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 6),
                       decoration: BoxDecoration(
-                        border:
-                            Border(bottom: BorderSide(color: Colors.grey.shade300)),
+                        border: Border(
+                            bottom: BorderSide(color: Colors.grey.shade300)),
                         color: Colors.white,
                       ),
                       child: Row(
@@ -2473,8 +2474,6 @@ class _TotalStatementTabState extends State<TotalStatementTab> {
             ),
           ),
           const SizedBox(height: 4),
-
-          // Statement Summary Footer
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -2540,6 +2539,7 @@ class StmtItem {
   final double creditAmount;
   final double debitAmount;
   double runningBalance;
+
   StmtItem({
     required this.date,
     required this.person,
@@ -2554,11 +2554,12 @@ class StmtItem {
 
 class JournalDetailScreen extends StatelessWidget {
   final FinanceItem journalItem;
+
   const JournalDetailScreen({super.key, required this.journalItem});
+
   @override
   Widget build(BuildContext context) {
     String receiverName = journalItem.category.replaceFirst('Journal to ', '');
-
     return Scaffold(
       backgroundColor: Colors.grey.shade100,
       appBar: AppBar(
@@ -2656,8 +2657,10 @@ class PersonJournalDetailScreen extends StatefulWidget {
   final PersonData person;
   final String? fromDateStr;
   final String? toDateStr;
+
   const PersonJournalDetailScreen(
       {super.key, required this.person, this.fromDateStr, this.toDateStr});
+
   @override
   State<PersonJournalDetailScreen> createState() =>
       _PersonJournalDetailScreenState();
@@ -2665,6 +2668,7 @@ class PersonJournalDetailScreen extends StatefulWidget {
 
 class _PersonJournalDetailScreenState extends State<PersonJournalDetailScreen> {
   String selectedJournalPersonFilter = 'All';
+
   Future<void> _saveData() async {
     await saveFinanceDataToPrefs();
     if (mounted) {
@@ -2885,7 +2889,6 @@ class _PersonJournalDetailScreenState extends State<PersonJournalDetailScreen> {
                       String entryDate = dateController.text.trim().isNotEmpty
                           ? dateController.text.trim()
                           : item.date;
-
                       widget.person.entries.add(
                         FinanceItem(
                           id: '${baseId}_dr',
@@ -2898,7 +2901,6 @@ class _PersonJournalDetailScreenState extends State<PersonJournalDetailScreen> {
                           description: narration,
                         ),
                       );
-
                       PersonData receiver =
                           globalPersons.firstWhere((p) => p.name == toPerson);
                       receiver.entries.add(
@@ -2913,7 +2915,6 @@ class _PersonJournalDetailScreenState extends State<PersonJournalDetailScreen> {
                           description: narration,
                         ),
                       );
-
                       await _saveData();
                       if (mounted) {
                         Navigator.pop(context);
@@ -2990,6 +2991,7 @@ class _PersonJournalDetailScreenState extends State<PersonJournalDetailScreen> {
       ...individualGivenMap.keys,
       ...individualReceivedMap.keys
     };
+
     return Scaffold(
       backgroundColor: Colors.grey.shade100,
       appBar: AppBar(

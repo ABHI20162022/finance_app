@@ -107,24 +107,36 @@ class LoanTakenPerson {
 
 class SimpleLoanRecord {
   String id;
-  String title;
-  double amount;
+  String title; // Loan Taken Person / Borrower name
+  String loanGivenPerson; // Lender / Loan Given Person name
+  double amount; // Principal Loan Amount
+  double ratePer100PerMonth; // Optional ₹ per 100 per month (e.g., 1, 2, 3...)
+  String repaymentDate; // Optional dd-mm-yyyy (Return Date)
+  bool useFixed30DaysMonth;
   double bankCharges;
-  double interest;
+  double interest; // Optional calculated interest
   String loanType; // 'Loan Given'
-  String date;
+  String date; // Loan Date dd-mm-yyyy (Taken Date)
   bool isClosed;
 
   SimpleLoanRecord({
     required this.id,
     required this.title,
+    this.loanGivenPerson = '',
     required this.amount,
+    this.ratePer100PerMonth = 0.0,
+    this.repaymentDate = '',
+    this.useFixed30DaysMonth = false,
     this.bankCharges = 0.0,
     this.interest = 0.0,
     required this.loanType,
     required this.date,
     this.isClosed = false,
   });
+
+  bool get hasInterest => interest > 0.0;
+
+  double get totalAmount => hasInterest ? (amount + interest) : amount;
 }
 
 class TenureBreakdown {
@@ -150,6 +162,45 @@ class TenureBreakdown {
 List<EmiCategory> globalEmiCategories = [];
 List<LoanTakenPerson> globalLoanTakenPersons = [];
 List<SimpleLoanRecord> globalLoanRecords = [];
+List<String> globalLoanGivenPersons = [];
+
+// Confirmation Dialog Helper for all Deletes
+Future<bool> _confirmDeleteDialog(
+  BuildContext context, {
+  String title = 'Confirm Delete',
+  String message = 'Are you sure you want to delete this item?',
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Colors.red),
+            const SizedBox(width: 8),
+            Text(title),
+          ],
+        ),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      );
+    },
+  );
+  return result == true;
+}
 
 // Local Storage Helpers
 Future<void> saveAllAssetsLoansData() async {
@@ -216,7 +267,11 @@ Future<void> saveAllAssetsLoansData() async {
       .map((rec) => {
             'id': rec.id,
             'title': rec.title,
+            'loanGivenPerson': rec.loanGivenPerson,
             'amount': rec.amount,
+            'ratePer100PerMonth': rec.ratePer100PerMonth,
+            'repaymentDate': rec.repaymentDate,
+            'useFixed30DaysMonth': rec.useFixed30DaysMonth,
             'bankCharges': rec.bankCharges,
             'interest': rec.interest,
             'loanType': rec.loanType,
@@ -224,7 +279,10 @@ Future<void> saveAllAssetsLoansData() async {
             'isClosed': rec.isClosed,
           })
       .toList();
-  await prefs.setString('saved_loan_records_v6', jsonEncode(loanRecordsData));
+  await prefs.setString('saved_loan_records_v7', jsonEncode(loanRecordsData));
+
+  await prefs.setString(
+      'saved_loan_given_persons_v1', jsonEncode(globalLoanGivenPersons));
 }
 
 Future<void> loadAllAssetsLoansData() async {
@@ -318,7 +376,8 @@ Future<void> loadAllAssetsLoansData() async {
     globalLoanTakenPersons = [];
   }
 
-  final loanRecStr = prefs.getString('saved_loan_records_v6');
+  final loanRecStr = prefs.getString('saved_loan_records_v7') ??
+      prefs.getString('saved_loan_records_v6');
   if (loanRecStr != null && loanRecStr.isNotEmpty) {
     final decoded = jsonDecode(loanRecStr);
     if (decoded is List) {
@@ -327,7 +386,12 @@ Future<void> loadAllAssetsLoansData() async {
         return SimpleLoanRecord(
           id: map['id']?.toString() ?? '',
           title: map['title']?.toString() ?? '',
+          loanGivenPerson: map['loanGivenPerson']?.toString() ?? '',
           amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+          ratePer100PerMonth:
+              (map['ratePer100PerMonth'] as num?)?.toDouble() ?? 0.0,
+          repaymentDate: map['repaymentDate']?.toString() ?? '',
+          useFixed30DaysMonth: map['useFixed30DaysMonth'] == true,
           bankCharges: (map['bankCharges'] as num?)?.toDouble() ?? 0.0,
           interest: (map['interest'] as num?)?.toDouble() ?? 0.0,
           loanType: map['loanType']?.toString() ?? 'Loan Given',
@@ -341,6 +405,26 @@ Future<void> loadAllAssetsLoansData() async {
   } else {
     globalLoanRecords = [];
   }
+
+  final givenPersonsStr = prefs.getString('saved_loan_given_persons_v1');
+  final Set<String> personSet = {};
+  if (givenPersonsStr != null && givenPersonsStr.isNotEmpty) {
+    try {
+      final decoded = jsonDecode(givenPersonsStr);
+      if (decoded is List) {
+        for (var item in decoded) {
+          final p = item.toString().trim();
+          if (p.isNotEmpty) personSet.add(p);
+        }
+      }
+    } catch (_) {}
+  }
+  for (var rec in globalLoanRecords) {
+    if (rec.loanGivenPerson.trim().isNotEmpty) {
+      personSet.add(rec.loanGivenPerson.trim());
+    }
+  }
+  globalLoanGivenPersons = personSet.toList();
 }
 
 double getActiveLoanTakenTotal() {
@@ -396,12 +480,15 @@ TenureBreakdown _calculateTenureBreakdown({
       totalMonthsForInterest: 0.0,
     );
   }
+
   final DateTime start = DateTime(startRaw.year, startRaw.month, startRaw.day);
   final DateTime end = DateTime(endRaw.year, endRaw.month, endRaw.day);
+
   int years = 0;
   int months = 0;
   int days = 0;
   double totalMonthsForInterest = 0.0;
+
   if (useFixed30DaysMonth) {
     final int totalDays = end.difference(start).inDays;
     final int totalMonths = totalDays ~/ 30;
@@ -438,14 +525,17 @@ TenureBreakdown _calculateTenureBreakdown({
     totalMonthsForInterest =
         totalFullMonths + (remainingDays / currentMonthDays);
   }
+
   double interest = 0.0;
   if (principal > 0 && rate > 0) {
     if (rateType == 'percent') {
       interest = principal * (rate / 100.0) * (totalMonthsForInterest / 12.0);
     } else {
+      // ₹ per 100 per month
       interest = (principal / 100.0) * rate * totalMonthsForInterest;
     }
   }
+
   return TenureBreakdown(
     years: years,
     months: months,
@@ -494,7 +584,7 @@ class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
   double _getLoanTypeTotal(String type) {
     return globalLoanRecords
         .where((r) => r.loanType == type && !r.isClosed)
-        .fold(0.0, (sum, r) => sum + r.amount + r.bankCharges + r.interest);
+        .fold(0.0, (sum, r) => sum + r.totalAmount);
   }
 
   double get _combinedLoanTotal =>
@@ -541,7 +631,7 @@ class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
           const SizedBox(height: 10),
           _buildVerticalOptionCard(
             title: 'Loan Given',
-            subtitle: 'Loans lent to others',
+            subtitle: 'Loan Given Person & Loan Statement',
             amount: _getLoanTypeTotal('Loan Given'),
             color: Colors.blue.shade700,
             icon: Icons.arrow_upward,
@@ -977,6 +1067,13 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                               icon: const Icon(Icons.delete,
                                   size: 18, color: Colors.red),
                               onPressed: () async {
+                                final confirmed = await _confirmDeleteDialog(
+                                  context,
+                                  title: 'Delete Person',
+                                  message:
+                                      'Delete "${person.name}" and all loan entries under this person?',
+                                );
+                                if (!confirmed || !mounted) return;
                                 setState(() {
                                   globalLoanTakenPersons.removeAt(index);
                                 });
@@ -1063,6 +1160,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
         0.0,
         (sum, item) =>
             sum + ((item['entry'] as LoanTakenEntry).totalAmount));
+
     return Padding(
       padding: const EdgeInsets.all(10.0),
       child: Column(
@@ -1182,6 +1280,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
     }
     final double totalAmount = rows.fold(
         0.0, (sum, item) => sum + ((item['amount'] as num).toDouble()));
+
     return Padding(
       padding: const EdgeInsets.all(10.0),
       child: Column(
@@ -1321,6 +1420,16 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                                     ? 'Delete Interest'
                                     : 'Delete Bank Charges',
                                 onPressed: () async {
+                                  final confirmed = await _confirmDeleteDialog(
+                                    context,
+                                    title: isInterest
+                                        ? 'Delete Interest'
+                                        : 'Delete Bank Charges',
+                                    message: isInterest
+                                        ? 'Are you sure you want to delete this interest amount?'
+                                        : 'Are you sure you want to delete this bank charge amount?',
+                                  );
+                                  if (!confirmed || !mounted) return;
                                   setState(() {
                                     if (isInterest) {
                                       entry.interest = 0.0;
@@ -1388,7 +1497,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
 // ============================================================================
 class LoanTakenPersonEntriesScreen extends StatefulWidget {
   final LoanTakenPerson person;
-
   const LoanTakenPersonEntriesScreen({super.key, required this.person});
 
   @override
@@ -1924,6 +2032,13 @@ class _LoanTakenPersonEntriesScreenState
                                     icon: const Icon(Icons.delete,
                                         size: 18, color: Colors.red),
                                     onPressed: () async {
+                                      final confirmed = await _confirmDeleteDialog(
+                                        context,
+                                        title: 'Delete Loan Entry',
+                                        message:
+                                            'Are you sure you want to delete this loan entry?',
+                                      );
+                                      if (!confirmed || !mounted) return;
                                       setState(() {
                                         widget.person.entries.remove(entry);
                                       });
@@ -2083,6 +2198,13 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
                           icon: const Icon(Icons.delete,
                               size: 18, color: Colors.red),
                           onPressed: () async {
+                            final confirmed = await _confirmDeleteDialog(
+                              context,
+                              title: 'Delete EMI Category',
+                              message:
+                                  'Delete "${cat.name}" and all EMI entries inside it?',
+                            );
+                            if (!confirmed || !mounted) return;
                             setState(() {
                               globalEmiCategories.removeAt(index);
                             });
@@ -2408,7 +2530,6 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
 // ============================================================================
 class EmiCategoryEntriesScreen extends StatefulWidget {
   final EmiCategory emiCategory;
-
   const EmiCategoryEntriesScreen({super.key, required this.emiCategory});
 
   @override
@@ -2771,7 +2892,6 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
                       final int paidCount = entry.paidRecords.length;
                       final int remainingInstallments =
                           entry.numberOfEmis - paidCount;
-
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: Padding(
@@ -2837,6 +2957,13 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
                                     icon: const Icon(Icons.delete,
                                         size: 18, color: Colors.red),
                                     onPressed: () async {
+                                      final confirmed = await _confirmDeleteDialog(
+                                        context,
+                                        title: 'Delete EMI Entry',
+                                        message:
+                                            'Are you sure you want to delete "${entry.emiName}"?',
+                                      );
+                                      if (!confirmed || !mounted) return;
                                       setState(() {
                                         widget.emiCategory.entries
                                             .remove(entry);
@@ -2867,7 +2994,7 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
 }
 
 // ============================================================================
-// SCREEN FOR SIMPLE LOAN TYPE ("Loan Given")
+// SCREEN FOR "LOAN GIVEN": 2 Tabs ("Loan Given Person" & "Loan Statement")
 // ============================================================================
 class SimpleLoanTypeScreen extends StatefulWidget {
   final String loanType;
@@ -2886,6 +3013,7 @@ class SimpleLoanTypeScreen extends StatefulWidget {
 class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
   final TextEditingController fromDateController = TextEditingController();
   final TextEditingController toDateController = TextEditingController();
+  String selectedFilterPerson = 'All';
 
   @override
   void dispose() {
@@ -2894,18 +3022,108 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     super.dispose();
   }
 
-  void _openAddEditLoanRecordDialog({SimpleLoanRecord? editingRecord}) {
-    final titleController =
+  List<String> _getAvailableGivenPersons({String? includePerson}) {
+    final Set<String> names = {};
+    for (var p in globalLoanGivenPersons) {
+      if (p.trim().isNotEmpty) names.add(p.trim());
+    }
+    for (var r in globalLoanRecords) {
+      if (r.loanType == widget.loanType && r.loanGivenPerson.trim().isNotEmpty) {
+        names.add(r.loanGivenPerson.trim());
+      }
+    }
+    if (includePerson != null && includePerson.trim().isNotEmpty) {
+      names.add(includePerson.trim());
+    }
+    return names.toList();
+  }
+
+  void _openAddGivenPersonDialog({String? editingPerson}) {
+    final personCtrl = TextEditingController(text: editingPerson ?? '');
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: Text(editingPerson == null
+              ? 'Add Loan Given Person'
+              : 'Edit Loan Given Person'),
+          content: TextField(
+            controller: personCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Loan Given Person Name',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: widget.themeColor,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final clean = personCtrl.text.trim();
+                if (clean.isNotEmpty) {
+                  setState(() {
+                    if (editingPerson != null) {
+                      final idx = globalLoanGivenPersons.indexOf(editingPerson);
+                      if (idx != -1) {
+                        globalLoanGivenPersons[idx] = clean;
+                      } else if (!globalLoanGivenPersons.contains(clean)) {
+                        globalLoanGivenPersons.add(clean);
+                      }
+                      for (var rec in globalLoanRecords) {
+                        if (rec.loanType == widget.loanType &&
+                            rec.loanGivenPerson == editingPerson) {
+                          rec.loanGivenPerson = clean;
+                        }
+                      }
+                    } else if (!globalLoanGivenPersons.contains(clean)) {
+                      globalLoanGivenPersons.add(clean);
+                    }
+                  });
+                  await saveAllAssetsLoansData();
+                  if (context.mounted) Navigator.pop(context);
+                }
+              },
+              child: Text(editingPerson == null ? 'Add' : 'Save'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _openAddEditLoanRecordDialog({
+    SimpleLoanRecord? editingRecord,
+    String? presetGivenPerson,
+  }) {
+    final List<String> availablePersons = _getAvailableGivenPersons(
+      includePerson: editingRecord?.loanGivenPerson ?? presetGivenPerson,
+    );
+    String? selectedGivenPerson = editingRecord?.loanGivenPerson.isNotEmpty == true
+        ? editingRecord!.loanGivenPerson
+        : (presetGivenPerson != null && presetGivenPerson.isNotEmpty
+            ? presetGivenPerson
+            : (availablePersons.isNotEmpty ? availablePersons.first : null));
+
+    final newPersonInlineController = TextEditingController();
+    final takenPersonController =
         TextEditingController(text: editingRecord?.title ?? '');
     final amountController = TextEditingController(
         text: editingRecord != null ? editingRecord.amount.toString() : '');
-    final bankChargesController = TextEditingController(
-        text:
-            editingRecord != null ? editingRecord.bankCharges.toString() : '0');
-    final interestController = TextEditingController(
-        text: editingRecord != null ? editingRecord.interest.toString() : '0');
     final dateController =
         TextEditingController(text: editingRecord?.date ?? _todayFormatted());
+    final rateController = TextEditingController(
+        text: editingRecord != null && editingRecord.ratePer100PerMonth > 0
+            ? editingRecord.ratePer100PerMonth.toString()
+            : '');
+    final repaymentDateController =
+        TextEditingController(text: editingRecord?.repaymentDate ?? '');
+    bool useFixed30DaysMonth = editingRecord?.useFixed30DaysMonth ?? false;
 
     showDialog(
       context: context,
@@ -2914,53 +3132,83 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
           builder: (context, dialogSetState) {
             final double amt =
                 double.tryParse(amountController.text.trim()) ?? 0.0;
-            final double charges =
-                double.tryParse(bankChargesController.text.trim()) ?? 0.0;
-            final double interest =
-                double.tryParse(interestController.text.trim()) ?? 0.0;
-            final double totalLoanAmount = amt + charges + interest;
+            final double rate =
+                double.tryParse(rateController.text.trim()) ?? 0.0;
+            final String repDateStr = repaymentDateController.text.trim();
+
+            final TenureBreakdown breakdown = _calculateTenureBreakdown(
+              principal: amt,
+              rate: rate,
+              rateType: 'rupees',
+              takenDateStr: dateController.text.trim(),
+              repaymentTenureDateStr: repDateStr,
+              useFixed30DaysMonth: useFixed30DaysMonth,
+            );
+
+            final bool hasInterestRateAndDate =
+                amt > 0 && rate > 0 && repDateStr.isNotEmpty;
+            final double calculatedInterest =
+                hasInterestRateAndDate ? breakdown.interest : 0.0;
+            final double totalWithOptionalInterest = hasInterestRateAndDate
+                ? (amt + calculatedInterest)
+                : amt;
 
             return AlertDialog(
               title: Text(editingRecord == null
-                  ? 'Add ${widget.loanType}'
-                  : 'Edit ${widget.loanType}'),
+                  ? 'Add ${widget.loanType} Entry'
+                  : 'Edit ${widget.loanType} Entry'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextField(
-                      controller: titleController,
+                    DropdownButtonFormField<String>(
+                      value: (selectedGivenPerson != null &&
+                              availablePersons.contains(selectedGivenPerson))
+                          ? selectedGivenPerson
+                          : null,
                       decoration: const InputDecoration(
-                        labelText: 'Person / Description',
+                        labelText: 'Loan Given Person',
+                        border: OutlineInputBorder(),
+                      ),
+                      hint: const Text('Select Loan Given Person'),
+                      items: availablePersons
+                          .map((p) => DropdownMenuItem(
+                                value: p,
+                                child: Text(p),
+                              ))
+                          .toList(),
+                      onChanged: (val) {
+                        dialogSetState(() {
+                          selectedGivenPerson = val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: newPersonInlineController,
+                      decoration: const InputDecoration(
+                        labelText: 'Or Type New Loan Given Person',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => dialogSetState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: takenPersonController,
+                      decoration: const InputDecoration(
+                        labelText: 'Loan Taken Person',
                         border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: amountController,
-                      keyboardType: TextInputType.number,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Principal Amount (₹)',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => dialogSetState(() {}),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: bankChargesController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Bank Charges (₹)',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => dialogSetState(() {}),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: interestController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Interest (₹)',
+                        labelText: 'Loan Amount (₹)',
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (_) => dialogSetState(() {}),
@@ -2969,14 +3217,90 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                     TextField(
                       controller: dateController,
                       decoration: const InputDecoration(
-                        labelText: 'Date (dd-mm-yyyy)',
+                        labelText: 'Loan Date (dd-mm-yyyy)',
                         border: OutlineInputBorder(),
                       ),
+                      onChanged: (_) => dialogSetState(() {}),
                     ),
-                    const SizedBox(height: 10),
-                    Text('Total Amount: ₹${totalLoanAmount.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, color: Colors.red)),
+                    const SizedBox(height: 14),
+                    const Divider(),
+                    const Text(
+                      'Interest (Optional — ₹ per 100 / month)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Colors.blueGrey,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: rateController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText:
+                            'Rate of Interest (₹ per 100 / month, e.g. 1, 2, 3)',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => dialogSetState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: repaymentDateController,
+                      decoration: const InputDecoration(
+                        labelText: 'Loan Repayment Date (dd-mm-yyyy) - Optional',
+                        hintText: 'Leave blank if no interest',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => dialogSetState(() {}),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '30 Days per Month',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      value: useFixed30DaysMonth,
+                      onChanged: (val) {
+                        dialogSetState(() => useFixed30DaysMonth = val);
+                      },
+                    ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.blue.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            hasInterestRateAndDate
+                                ? 'Interest Amount ${breakdown.bracketLabel}: ₹${calculatedInterest.toStringAsFixed(2)}'
+                                : 'Interest Amount: ₹0.00 (Optional)',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            hasInterestRateAndDate
+                                ? 'Total Amount (Loan + Interest): ₹${totalWithOptionalInterest.toStringAsFixed(2)}'
+                                : 'Total Amount (Loan Only): ₹${amt.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                              color: widget.themeColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -2991,37 +3315,70 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () async {
-                    if (titleController.text.trim().isNotEmpty &&
-                        amountController.text.trim().isNotEmpty) {
-                      final String dateStr =
-                          dateController.text.trim().isNotEmpty
-                              ? dateController.text.trim()
-                              : _todayFormatted();
-                      setState(() {
-                        if (editingRecord != null) {
-                          editingRecord.title = titleController.text.trim();
-                          editingRecord.amount = amt;
-                          editingRecord.bankCharges = charges;
-                          editingRecord.interest = interest;
-                          editingRecord.date = dateStr;
-                        } else {
-                          globalLoanRecords.add(
-                            SimpleLoanRecord(
-                              id: DateTime.now().toString(),
-                              title: titleController.text.trim(),
-                              amount: amt,
-                              bankCharges: charges,
-                              interest: interest,
-                              loanType: widget.loanType,
-                              date: dateStr,
-                              isClosed: false,
-                            ),
-                          );
-                        }
-                      });
-                      await saveAllAssetsLoansData();
-                      if (context.mounted) Navigator.pop(context);
+                    final String typedNewPerson =
+                        newPersonInlineController.text.trim();
+                    final String finalGivenPerson = typedNewPerson.isNotEmpty
+                        ? typedNewPerson
+                        : (selectedGivenPerson ?? '').trim();
+                    final String finalTakenPerson =
+                        takenPersonController.text.trim();
+
+                    if (finalGivenPerson.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text(
+                                'Select or enter Loan Given Person!')),
+                      );
+                      return;
                     }
+                    if (finalTakenPerson.isEmpty || amt <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text(
+                                'Enter Loan Taken Person and valid Loan Amount!')),
+                      );
+                      return;
+                    }
+
+                    final String dateStr = dateController.text.trim().isNotEmpty
+                        ? dateController.text.trim()
+                        : _todayFormatted();
+
+                    setState(() {
+                      if (!globalLoanGivenPersons.contains(finalGivenPerson)) {
+                        globalLoanGivenPersons.add(finalGivenPerson);
+                      }
+
+                      if (editingRecord != null) {
+                        editingRecord.loanGivenPerson = finalGivenPerson;
+                        editingRecord.title = finalTakenPerson;
+                        editingRecord.amount = amt;
+                        editingRecord.date = dateStr;
+                        editingRecord.ratePer100PerMonth = rate;
+                        editingRecord.repaymentDate = repDateStr;
+                        editingRecord.useFixed30DaysMonth = useFixed30DaysMonth;
+                        editingRecord.interest = calculatedInterest;
+                      } else {
+                        globalLoanRecords.add(
+                          SimpleLoanRecord(
+                            id: DateTime.now().toString(),
+                            title: finalTakenPerson,
+                            loanGivenPerson: finalGivenPerson,
+                            amount: amt,
+                            ratePer100PerMonth: rate,
+                            repaymentDate: repDateStr,
+                            useFixed30DaysMonth: useFixed30DaysMonth,
+                            bankCharges: 0.0,
+                            interest: calculatedInterest,
+                            loanType: widget.loanType,
+                            date: dateStr,
+                            isClosed: false,
+                          ),
+                        );
+                      }
+                    });
+                    await saveAllAssetsLoansData();
+                    if (context.mounted) Navigator.pop(context);
                   },
                   child: Text(editingRecord == null ? 'Add' : 'Save'),
                 ),
@@ -3033,12 +3390,111 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildLoanGivenPersonTab() {
+    final persons = _getAvailableGivenPersons();
+    return Scaffold(
+      body: persons.isEmpty
+          ? const Center(
+              child: Text(
+                'No Loan Given Persons added yet.\nClick "+ Add Person" below.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(10),
+              itemCount: persons.length,
+              itemBuilder: (context, index) {
+                final personName = persons[index];
+                final personRecords = globalLoanRecords
+                    .where((r) =>
+                        r.loanType == widget.loanType &&
+                        !r.isClosed &&
+                        r.loanGivenPerson == personName)
+                    .toList();
+                final double personTotal =
+                    personRecords.fold(0.0, (sum, r) => sum + r.totalAmount);
+
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    onTap: () => _openAddEditLoanRecordDialog(
+                        presetGivenPerson: personName),
+                    leading: CircleAvatar(
+                      backgroundColor: widget.themeColor.withOpacity(0.15),
+                      child: Icon(Icons.person, color: widget.themeColor),
+                    ),
+                    title: Text(
+                      personName,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      'Active Loans: ${personRecords.length} | Total: ₹${personTotal.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline,
+                              size: 20, color: Colors.green),
+                          tooltip: 'Add Loan Entry for $personName',
+                          onPressed: () => _openAddEditLoanRecordDialog(
+                              presetGivenPerson: personName),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.edit,
+                              size: 18, color: Colors.blue),
+                          onPressed: () =>
+                              _openAddGivenPersonDialog(editingPerson: personName),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete,
+                              size: 18, color: Colors.red),
+                          onPressed: () async {
+                            final confirmed = await _confirmDeleteDialog(
+                              context,
+                              title: 'Delete Loan Given Person',
+                              message:
+                                  'Delete "$personName" from Loan Given Persons?',
+                            );
+                            if (!confirmed || !mounted) return;
+                            setState(() {
+                              globalLoanGivenPersons.remove(personName);
+                            });
+                            await saveAllAssetsLoansData();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openAddGivenPersonDialog(),
+        backgroundColor: widget.themeColor,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.person_add),
+        label: const Text('Add Person'),
+      ),
+    );
+  }
+
+  Widget _buildLoanStatementTab() {
     final DateTime? fromDate = _parseDate(fromDateController.text.trim());
     final DateTime? toDate = _parseDate(toDateController.text.trim());
+    final personFilterOptions = ['All', ..._getAvailableGivenPersons()];
+    if (!personFilterOptions.contains(selectedFilterPerson)) {
+      selectedFilterPerson = 'All';
+    }
+
     final records = globalLoanRecords.where((r) {
       if (r.loanType != widget.loanType || r.isClosed) return false;
+      if (selectedFilterPerson != 'All' &&
+          r.loanGivenPerson != selectedFilterPerson) {
+        return false;
+      }
       if (fromDate != null || toDate != null) {
         final DateTime? recDate = _parseDate(r.date);
         if (recDate != null) {
@@ -3048,20 +3504,44 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       }
       return true;
     }).toList();
-    final double total = records.fold(
-        0.0, (sum, r) => sum + r.amount + r.bankCharges + r.interest);
+
+    final double total = records.fold(0.0, (sum, r) => sum + r.totalAmount);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.loanType,
-            style: const TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: widget.themeColor,
-        foregroundColor: Colors.white,
-      ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(10.0),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: selectedFilterPerson,
+                    decoration: const InputDecoration(
+                      labelText: 'Loan Given Person',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.all(10),
+                    ),
+                    items: personFilterOptions
+                        .map((p) => DropdownMenuItem(
+                              value: p,
+                              child: Text(p,
+                                  style: const TextStyle(fontSize: 12)),
+                            ))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => selectedFilterPerson = val);
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Row(
               children: [
                 Expanded(
@@ -3097,7 +3577,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.symmetric(horizontal: 10),
+            margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
               color: widget.themeColor.withOpacity(0.1),
               borderRadius: BorderRadius.circular(8),
@@ -3125,62 +3605,123 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 6),
           Expanded(
             child: records.isEmpty
-                ? Center(
+                ? const Center(
                     child: Text(
-                      'No active ${widget.loanType.toLowerCase()} records found.',
+                      'No active loan statement records found.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.grey),
+                      style: TextStyle(color: Colors.grey),
                     ),
                   )
                 : ListView.builder(
                     itemCount: records.length,
                     itemBuilder: (context, index) {
                       final rec = records[index];
-                      final double recTotal =
-                          rec.amount + rec.bankCharges + rec.interest;
+                      final bool showInterestDetails = rec.hasInterest;
+                      final String givenPersonText = rec.loanGivenPerson.isNotEmpty
+                          ? rec.loanGivenPerson
+                          : '-';
+
                       return Card(
                         margin: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 4),
-                        child: ListTile(
-                          title: Text(rec.title,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text(
-                              'Date: ${rec.date} | Total: ₹${recTotal.toStringAsFixed(2)}\n'
-                              'Principal: ₹${rec.amount.toStringAsFixed(2)} | Chg: ₹${rec.bankCharges.toStringAsFixed(2)} | Int: ₹${rec.interest.toStringAsFixed(2)}'),
-                          isThreeLine: true,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                        child: Padding(
+                          padding: const EdgeInsets.all(10.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              IconButton(
-                                icon: const Icon(Icons.check_circle,
-                                    size: 22, color: Colors.green),
-                                tooltip: 'Mark as Closed (Move to History)',
-                                onPressed: () async {
-                                  setState(() {
-                                    rec.isClosed = true;
-                                  });
-                                  await saveAllAssetsLoansData();
-                                },
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Given By: $givenPersonText → Taken By: ${rec.title}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13.5),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Date: ${rec.date}',
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Colors.grey),
+                                  ),
+                                ],
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.edit,
-                                    size: 18, color: Colors.blue),
-                                onPressed: () => _openAddEditLoanRecordDialog(
-                                    editingRecord: rec),
+                              const SizedBox(height: 6),
+                              Text(
+                                showInterestDetails
+                                    ? 'Loan Amount: ₹${rec.amount.toStringAsFixed(2)} | Rate: ₹${rec.ratePer100PerMonth}/100/m${rec.repaymentDate.isNotEmpty ? " | Repay Date: ${rec.repaymentDate}" : ""}\n'
+                                        'Interest: ₹${rec.interest.toStringAsFixed(2)}'
+                                    : 'Loan Amount: ₹${rec.amount.toStringAsFixed(2)}',
+                                style: const TextStyle(fontSize: 12),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.delete,
-                                    size: 18, color: Colors.red),
-                                onPressed: () async {
-                                  setState(() {
-                                    globalLoanRecords.remove(rec);
-                                  });
-                                  await saveAllAssetsLoansData();
-                                },
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    showInterestDetails
+                                        ? 'Total Amount (Loan + Interest): ₹${rec.totalAmount.toStringAsFixed(2)}'
+                                        : 'Total Amount: ₹${rec.totalAmount.toStringAsFixed(2)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: widget.themeColor,
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(Icons.check_circle,
+                                            size: 22, color: Colors.green),
+                                        tooltip:
+                                            'Mark as Closed (Move to History)',
+                                        onPressed: () async {
+                                          setState(() {
+                                            if (rec.repaymentDate
+                                                .trim()
+                                                .isEmpty) {
+                                              rec.repaymentDate =
+                                                  _todayFormatted();
+                                            }
+                                            rec.isClosed = true;
+                                          });
+                                          await saveAllAssetsLoansData();
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.edit,
+                                            size: 18, color: Colors.blue),
+                                        onPressed: () =>
+                                            _openAddEditLoanRecordDialog(
+                                                editingRecord: rec),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.delete,
+                                            size: 18, color: Colors.red),
+                                        onPressed: () async {
+                                          final confirmed =
+                                              await _confirmDeleteDialog(
+                                            context,
+                                            title: 'Delete Loan Entry',
+                                            message:
+                                                'Are you sure you want to delete this loan entry for "${rec.title}"?',
+                                          );
+                                          if (!confirmed || !mounted) return;
+                                          setState(() {
+                                            globalLoanRecords.remove(rec);
+                                          });
+                                          await saveAllAssetsLoansData();
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -3200,6 +3741,36 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.loanType,
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          backgroundColor: widget.themeColor,
+          foregroundColor: Colors.white,
+          bottom: const TabBar(
+            indicatorColor: Colors.white,
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            tabs: [
+              Tab(icon: Icon(Icons.person_add), text: 'Loan Given Person'),
+              Tab(icon: Icon(Icons.receipt_long), text: 'Loan Statement'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            _buildLoanGivenPersonTab(),
+            _buildLoanStatementTab(),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 // ============================================================================
@@ -3207,7 +3778,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
 // ============================================================================
 class MasterHistoryScreen extends StatelessWidget {
   final String initialTabType;
-
   const MasterHistoryScreen({super.key, required this.initialTabType});
 
   int _getInitialIndex(String type) {
@@ -3275,6 +3845,7 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
         }
       }
     }
+
     return closedItems.isEmpty
         ? const Center(
             child: Text('No repaid / closed loan taken history found.',
@@ -3362,6 +3933,13 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
                                 label: const Text('Delete',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  final confirmed = await _confirmDeleteDialog(
+                                    context,
+                                    title: 'Delete History Record',
+                                    message:
+                                        'Permanently delete this loan taken history record?',
+                                  );
+                                  if (!confirmed || !mounted) return;
                                   setState(() {
                                     person.entries.remove(entry);
                                   });
@@ -3400,6 +3978,7 @@ class _EmiHistoryTabState extends State<EmiHistoryTab> {
         }
       }
     }
+
     return historyEntries.isEmpty
         ? const Center(
             child: Text('No completed EMI history found.',
@@ -3509,6 +4088,13 @@ class _EmiHistoryTabState extends State<EmiHistoryTab> {
                           label: const Text('Delete from History',
                               style: TextStyle(fontSize: 11)),
                           onPressed: () async {
+                            final confirmed = await _confirmDeleteDialog(
+                              context,
+                              title: 'Delete EMI History',
+                              message:
+                                  'Permanently delete "${e.emiName}" from EMI history?',
+                            );
+                            if (!confirmed || !mounted) return;
                             setState(() {
                               for (var cat in globalEmiCategories) {
                                 cat.entries.remove(e);
@@ -3544,6 +4130,7 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
     final historyRecords = globalLoanRecords
         .where((r) => r.loanType == widget.loanType && r.isClosed)
         .toList();
+
     return historyRecords.isEmpty
         ? Center(
             child: Text(
@@ -3555,7 +4142,14 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
             itemCount: historyRecords.length,
             itemBuilder: (context, index) {
               final rec = historyRecords[index];
-              final double recTotal = rec.amount + rec.bankCharges + rec.interest;
+              final String returnDateText =
+                  rec.repaymentDate.trim().isNotEmpty
+                      ? rec.repaymentDate.trim()
+                      : _todayFormatted();
+              final String rateText = rec.ratePer100PerMonth > 0
+                  ? '₹${rec.ratePer100PerMonth}/100/m'
+                  : '';
+
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 elevation: 3,
@@ -3567,33 +4161,45 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            rec.title,
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                                color: widget.color),
-                          ),
-                          Text(
-                            'Date: ${rec.date}',
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.grey),
+                          Expanded(
+                            child: Text(
+                              'Given: ${rec.loanGivenPerson.isNotEmpty ? rec.loanGivenPerson : "-"} | Taken: ${rec.title}',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: widget.color),
+                            ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Taken Date: ${rec.date} | Return Date: $returnDateText',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.black87),
+                      ),
                       const Divider(height: 10),
                       Text(
-                          'Principal: ₹${rec.amount.toStringAsFixed(2)} | Chg: ₹${rec.bankCharges.toStringAsFixed(2)} | Int: ₹${rec.interest.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 12)),
-                      const SizedBox(height: 4),
+                        rec.hasInterest
+                            ? 'Loan Amount: ₹${rec.amount.toStringAsFixed(2)}${rateText.isNotEmpty ? " | Interest Rate: $rateText" : ""}\nInterest: ₹${rec.interest.toStringAsFixed(2)}'
+                            : 'Loan Amount: ₹${rec.amount.toStringAsFixed(2)}${rateText.isNotEmpty ? " | Interest Rate: $rateText" : ""}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Total Amount: ₹${recTotal.toStringAsFixed(2)}',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                  color: Colors.green)),
+                          Text(
+                            rec.hasInterest
+                                ? 'Total Amount (Loan + Interest): ₹${rec.totalAmount.toStringAsFixed(2)}'
+                                : 'Total Amount: ₹${rec.totalAmount.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Colors.green),
+                          ),
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -3620,6 +4226,13 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
                                 label: const Text('Delete',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  final confirmed = await _confirmDeleteDialog(
+                                    context,
+                                    title: 'Delete History Record',
+                                    message:
+                                        'Permanently delete this history record for "${rec.title}"?',
+                                  );
+                                  if (!confirmed || !mounted) return;
                                   setState(() {
                                     globalLoanRecords.remove(rec);
                                   });

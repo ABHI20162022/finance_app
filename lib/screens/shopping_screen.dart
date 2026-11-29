@@ -15,7 +15,6 @@ class ShoppingItem {
   String qtyText;
   double rate;
   double amount;
-
   ShoppingItem({
     required this.id,
     required this.name,
@@ -46,7 +45,6 @@ class ShoppingItem {
   double _parseQty(String text, String type) {
     text = text.trim().toLowerCase();
     if (text.isEmpty) return 0.0;
-
     // 1. Number (No) Logic
     if (type == 'Number (No)') {
       if (text.contains('*') || text.contains('x')) {
@@ -57,7 +55,6 @@ class ShoppingItem {
       }
       return double.tryParse(text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 1.0;
     }
-
     // 2. Pocket Logic
     if (type == 'Pocket') {
       if (text.contains('*') || text.contains('x')) {
@@ -66,7 +63,6 @@ class ShoppingItem {
       }
       return 1.0;
     }
-
     // 3. Weight & Liquid Multiplier Logic (e.g., 2*200gm or 2*500ml)
     if (text.contains('*') || text.contains('x')) {
       List<String> parts = text.split(RegExp(r'[*x]'));
@@ -82,44 +78,35 @@ class ShoppingItem {
   double _parseSingleWeightOrVolumeQty(String text, String type) {
     text = text.trim().toLowerCase();
     if (text.isEmpty) return 0.0;
-
     if (text == '1/2' || text == 'half') return 0.5;
     if (text == '1/4') return 0.25;
     if (text == '3/4') return 0.75;
-
     // --- WEIGHT (Kg/g) LOGIC ---
     if (type == 'Weight (Kg/g)') {
-      // IMPORTANT: Check 'kg' FIRST before checking 'g' (since 'kg' contains 'g')
       if (text.contains('kg')) {
         String cleanNumStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
         return double.tryParse(cleanNumStr) ?? 0.0;
       }
-      // Explicit Grams check (.250, .250gm, 250gm, 100gm, 250g)
       if (text.contains('gm') || text.contains('g') || text.startsWith('.')) {
         String cleanStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
         double val = double.tryParse(text.startsWith('.') ? '.$cleanStr' : cleanStr) ?? 0.0;
         if (text.startsWith('.')) return val;
-        return val / 1000.0; // 250gm -> 0.250 kg
+        return val / 1000.0;
       }
-      // Just a number or explicit kg (e.g., 250, 2, 1) -> treated directly as kgs
       String cleanNumStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
       return double.tryParse(cleanNumStr) ?? 0.0;
     }
-
     // --- LIQUID (Ltr/ml) LOGIC ---
     if (type == 'Liquid (Ltr/ml)') {
-      // IMPORTANT: Check 'ml' FIRST before checking 'l' (since 'ml' contains 'l')
       if (text.contains('ml') || text.startsWith('.')) {
         String cleanStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
         double val = double.tryParse(text.startsWith('.') ? '.$cleanStr' : cleanStr) ?? 0.0;
         if (text.startsWith('.')) return val;
-        return val / 1000.0; // 250ml -> 0.250 ltr
+        return val / 1000.0;
       }
-      // Explicit Liter check or plain number (250, 250 lit, 2 lit, 1ltr, 1l) -> treated directly as ltr
       String cleanNumStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
       return double.tryParse(cleanNumStr) ?? 0.0;
     }
-
     String cleanNumStr = text.replaceAll(RegExp(r'[^0-9.]'), '');
     return double.tryParse(cleanNumStr) ?? 0.0;
   }
@@ -186,40 +173,49 @@ List<RequiredListEntry> globalRequiredLists = [];
 // Local Storage Helpers for Shopping
 Future<void> saveShoppingDataToPrefs() async {
   final prefs = await SharedPreferences.getInstance();
-
-  var catData = globalCategories.map((c) => {
-    'id': c.id,
-    'name': c.name,
-    'items': c.items.map((i) => {
-      'id': i.id,
-      'name': i.name,
-      'unitType': i.unitType,
-    }).toList(),
-  }).toList();
+  var catData = globalCategories
+      .map((c) => {
+            'id': c.id,
+            'name': c.name,
+            'items': c.items
+                .map((i) => {
+                      'id': i.id,
+                      'name': i.name,
+                      'unitType': i.unitType,
+                    })
+                .toList(),
+          })
+      .toList();
   await prefs.setString('saved_shopping_categories', jsonEncode(catData));
 
-  var shopData = globalShops.map((s) => {
-    'id': s.id,
-    'name': s.name,
-  }).toList();
+  var shopData = globalShops
+      .map((s) => {
+            'id': s.id,
+            'name': s.name,
+          })
+      .toList();
   await prefs.setString('saved_shopping_shops', jsonEncode(shopData));
 
-  var reqData = globalRequiredLists.map((r) => {
-    'id': r.id,
-    'date': r.date,
-    'shopName': r.shopName,
-    'categoryName': r.categoryName,
-    'grandTotal': r.grandTotal,
-    'selectedItems': r.selectedItems.map((i) => {
-      'id': i.id,
-      'name': i.name,
-      'unitType': i.unitType,
-      'isSelected': i.isSelected,
-      'qtyText': i.qtyText,
-      'rate': i.rate,
-      'amount': i.amount,
-    }).toList(),
-  }).toList();
+  var reqData = globalRequiredLists
+      .map((r) => {
+            'id': r.id,
+            'date': r.date,
+            'shopName': r.shopName,
+            'categoryName': r.categoryName,
+            'grandTotal': r.grandTotal,
+            'selectedItems': r.selectedItems
+                .map((i) => {
+                      'id': i.id,
+                      'name': i.name,
+                      'unitType': i.unitType,
+                      'isSelected': i.isSelected,
+                      'qtyText': i.qtyText,
+                      'rate': i.rate,
+                      'amount': i.amount,
+                    })
+                .toList(),
+          })
+      .toList();
   await prefs.setString('saved_shopping_required_lists', jsonEncode(reqData));
 }
 
@@ -229,34 +225,39 @@ Future<void> loadShoppingDataFromPrefs() async {
   if (catStr != null) {
     List<dynamic> decodedCats = jsonDecode(catStr);
     globalCategories = decodedCats.map((cMap) {
-      var itemsList = (cMap['items'] as List? ?? []).map((iMap) => ShoppingItem(
-        id: iMap['id'],
-        name: iMap['name'],
-        unitType: iMap['unitType'],
-      )).toList();
-      // Sort items alphabetically
+      var itemsList = (cMap['items'] as List? ?? [])
+          .map((iMap) => ShoppingItem(
+                id: iMap['id'],
+                name: iMap['name'],
+                unitType: iMap['unitType'],
+              ))
+          .toList();
       itemsList.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       return CategoryModel(id: cMap['id'], name: cMap['name'], items: itemsList);
     }).toList();
   }
+
   String? shopStr = prefs.getString('saved_shopping_shops');
   if (shopStr != null) {
     List<dynamic> decodedShops = jsonDecode(shopStr);
     globalShops = decodedShops.map((sMap) => ShopModel(id: sMap['id'], name: sMap['name'])).toList();
   }
+
   String? reqStr = prefs.getString('saved_shopping_required_lists');
   if (reqStr != null) {
     List<dynamic> decodedReqs = jsonDecode(reqStr);
     globalRequiredLists = decodedReqs.map((rMap) {
-      var selItems = (rMap['selectedItems'] as List? ?? []).map((iMap) => ShoppingItem(
-        id: iMap['id'],
-        name: iMap['name'],
-        unitType: iMap['unitType'],
-        isSelected: iMap['isSelected'] ?? false,
-        qtyText: iMap['qtyText'] ?? '',
-        rate: (iMap['rate'] as num).toDouble(),
-        amount: (iMap['amount'] as num).toDouble(),
-      )).toList();
+      var selItems = (rMap['selectedItems'] as List? ?? [])
+          .map((iMap) => ShoppingItem(
+                id: iMap['id'],
+                name: iMap['name'],
+                unitType: iMap['unitType'],
+                isSelected: iMap['isSelected'] ?? false,
+                qtyText: iMap['qtyText'] ?? '',
+                rate: (iMap['rate'] as num).toDouble(),
+                amount: (iMap['amount'] as num).toDouble(),
+              ))
+          .toList();
       selItems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       return RequiredListEntry(
         id: rMap['id'],
@@ -552,7 +553,6 @@ class _CategoryItemsDetailScreenState extends State<CategoryItemsDetailScreen> {
                             name: nameController.text,
                             unitType: selectedUnit,
                           ));
-                          // Sort alphabetically
                           widget.category.items.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
                           nameController.clear();
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -575,7 +575,6 @@ class _CategoryItemsDetailScreenState extends State<CategoryItemsDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Ensure sorted
     widget.category.items.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return Scaffold(
       appBar: AppBar(
@@ -728,9 +727,7 @@ class RequiredItemsScreen extends StatefulWidget {
 
 class _RequiredItemsScreenState extends State<RequiredItemsScreen> {
   String _getListText(RequiredListEntry entry, {bool includeRate = true}) {
-    // Ensure items are sorted alphabetically in the report
     entry.selectedItems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-
     String text = "========================================\n";
     text += "         SHOPPING BILL REPORT         \n";
     text += "========================================\n";
@@ -1081,165 +1078,193 @@ class _ViewRequiredListDetailsScreenState extends State<ViewRequiredListDetailsS
   @override
   Widget build(BuildContext context) {
     widget.entry.selectedItems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: const Text('View & Update List Details'),
         backgroundColor: Colors.teal,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Date (dd-mm-yyyy)',
-                border: OutlineInputBorder(),
-              ),
-              child: Text(widget.entry.date, style: const TextStyle(fontSize: 16)),
-            ),
-            const SizedBox(height: 12),
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Shop Name',
-                border: OutlineInputBorder(),
-              ),
-              child: Text(widget.entry.shopName ?? 'N/A', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(height: 12),
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Item Category',
-                border: OutlineInputBorder(),
-              ),
-              child: Text(widget.entry.categoryName ?? 'All Categories', style: const TextStyle(fontSize: 16)),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Selected Items, Qty & Rate (Editable):',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: widget.entry.selectedItems.isEmpty
-                  ? const Center(child: Text('No items selected in this list.'))
-                  : ListView.builder(
-                      itemCount: widget.entry.selectedItems.length,
-                      itemBuilder: (context, index) {
-                        final item = widget.entry.selectedItems[index];
-                        String dynamicHint = '1/2, 250, 250gm, 1kg';
-                        if (item.unitType == 'Liquid (Ltr/ml)') {
-                          dynamicHint = '1/2, 250, 250ml, 1ltr';
-                        } else if (item.unitType == 'Pocket') {
-                          dynamicHint = '1, 2*200gm, 2';
-                        } else if (item.unitType == 'Number (No)') {
-                          dynamicHint = '5, 10, 2*10';
-                        }
-                        return Card(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.check_box, color: Colors.teal),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        item.name,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      InkWell(
-                                        onTap: () {
-                                          setState(() {
-                                            item.toggleUnitType();
-                                            _recalculateAndUpdate();
-                                          });
-                                        },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                          decoration: BoxDecoration(
-                                            color: Colors.teal[100],
-                                            borderRadius: BorderRadius.circular(3),
-                                            border: Border.all(color: Colors.teal),
-                                          ),
-                                          child: Text(
-                                            item.unitType,
-                                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.teal),
+      body: Column(
+        children: [
+          Expanded(
+            child: CustomScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Date (dd-mm-yyyy)',
+                            border: OutlineInputBorder(),
+                          ),
+                          child: Text(widget.entry.date, style: const TextStyle(fontSize: 16)),
+                        ),
+                        const SizedBox(height: 10),
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Shop Name',
+                            border: OutlineInputBorder(),
+                          ),
+                          child: Text(widget.entry.shopName ?? 'N/A', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        ),
+                        const SizedBox(height: 10),
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Item Category',
+                            border: OutlineInputBorder(),
+                          ),
+                          child: Text(widget.entry.categoryName ?? 'All Categories', style: const TextStyle(fontSize: 16)),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Selected Items, Qty & Rate (Editable):',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.entry.selectedItems.isEmpty)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(child: Text('No items selected in this list.')),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset > 0 ? 24 : 16),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final item = widget.entry.selectedItems[index];
+                          String dynamicHint = '1/2, 250, 250gm, 1kg';
+                          if (item.unitType == 'Liquid (Ltr/ml)') {
+                            dynamicHint = '1/2, 250, 250ml, 1ltr';
+                          } else if (item.unitType == 'Pocket') {
+                            dynamicHint = '1, 2*200gm, 2';
+                          } else if (item.unitType == 'Number (No)') {
+                            dynamicHint = '5, 10, 2*10';
+                          }
+                          return Card(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.check_box, color: Colors.teal),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    flex: 2,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.name,
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        InkWell(
+                                          onTap: () {
+                                            setState(() {
+                                              item.toggleUnitType();
+                                              _recalculateAndUpdate();
+                                            });
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: Colors.teal[100],
+                                              borderRadius: BorderRadius.circular(3),
+                                              border: Border.all(color: Colors.teal),
+                                            ),
+                                            child: Text(
+                                              item.unitType,
+                                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.teal),
+                                            ),
                                           ),
                                         ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    flex: 1,
+                                    child: TextField(
+                                      controller: _qtyControllers[item.id],
+                                      scrollPadding: EdgeInsets.only(bottom: bottomInset + 140),
+                                      decoration: InputDecoration(
+                                        labelText: 'Qty',
+                                        hintText: dynamicHint,
+                                        isDense: true,
+                                        border: const OutlineInputBorder(),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  flex: 1,
-                                  child: TextField(
-                                    controller: _qtyControllers[item.id],
-                                    decoration: InputDecoration(
-                                      labelText: 'Qty',
-                                      hintText: dynamicHint,
-                                      isDense: true,
-                                      border: const OutlineInputBorder(),
-                                    ),
-                                    onChanged: (val) {
-                                      setState(() {
-                                        item.qtyText = val;
-                                        _recalculateAndUpdate();
-                                      });
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  flex: 1,
-                                  child: TextField(
-                                    controller: _rateControllers[item.id],
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Rate',
-                                      isDense: true,
-                                      border: OutlineInputBorder(),
-                                    ),
-                                    onChanged: (val) {
-                                      setState(() {
-                                        item.rate = double.tryParse(val) ?? 0.0;
-                                        _recalculateAndUpdate();
-                                      });
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  flex: 1,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                                    decoration: BoxDecoration(
-                                      border: Border.all(color: Colors.grey),
-                                      borderRadius: BorderRadius.circular(4),
-                                      color: Colors.grey[100],
-                                    ),
-                                    child: Text(
-                                      '₹${item.amount.toStringAsFixed(2)}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green),
-                                      textAlign: TextAlign.center,
-                                      overflow: TextOverflow.ellipsis,
+                                      onChanged: (val) {
+                                        setState(() {
+                                          item.qtyText = val;
+                                          _recalculateAndUpdate();
+                                        });
+                                      },
                                     ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    flex: 1,
+                                    child: TextField(
+                                      controller: _rateControllers[item.id],
+                                      keyboardType: TextInputType.number,
+                                      scrollPadding: EdgeInsets.only(bottom: bottomInset + 140),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Rate',
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      onChanged: (val) {
+                                        setState(() {
+                                          item.rate = double.tryParse(val) ?? 0.0;
+                                          _recalculateAndUpdate();
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    flex: 1,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        border: Border.all(color: Colors.grey),
+                                        borderRadius: BorderRadius.circular(4),
+                                        color: Colors.grey[100],
+                                      ),
+                                      child: Text(
+                                        '₹${item.amount.toStringAsFixed(2)}',
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green),
+                                        textAlign: TextAlign.center,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                        childCount: widget.entry.selectedItems.length,
+                      ),
                     ),
+                  ),
+              ],
             ),
-            Container(
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: Colors.teal[50],
@@ -1257,8 +1282,8 @@ class _ViewRequiredListDetailsScreenState extends State<ViewRequiredListDetailsS
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1315,7 +1340,6 @@ class _CreateRequiredListScreenState extends State<CreateRequiredListScreen> {
           String qText = '';
           double r = 0.0;
           String uType = item.unitType;
-
           if (widget.editingEntry != null) {
             var existing = widget.editingEntry!.selectedItems.firstWhere(
               (element) => element.id == item.id,
@@ -1330,7 +1354,6 @@ class _CreateRequiredListScreenState extends State<CreateRequiredListScreen> {
           } else {
             r = _getLatestRateFromPreviousBills(item.id, item.name);
           }
-
           var newItem = ShoppingItem(
             id: item.id,
             name: item.name,
@@ -1346,7 +1369,6 @@ class _CreateRequiredListScreenState extends State<CreateRequiredListScreen> {
         }
       }
     }
-    // Sort form items alphabetically
     _formItems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
@@ -1471,281 +1493,308 @@ class _CreateRequiredListScreenState extends State<CreateRequiredListScreen> {
   Widget build(BuildContext context) {
     List<String> categoryNames = ['All Categories', ...globalCategories.map((e) => e.name)];
     _formItems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(widget.editingEntry == null ? 'Create Required List' : 'Edit Required List'),
         backgroundColor: Colors.green,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _dateController,
-              decoration: const InputDecoration(
-                labelText: 'Date (dd-mm-yyyy)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    value: _selectedShop,
-                    decoration: const InputDecoration(
-                      labelText: 'Shop Name (Optional)',
-                      border: OutlineInputBorder(),
+      body: Column(
+        children: [
+          Expanded(
+            child: CustomScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _dateController,
+                          scrollPadding: EdgeInsets.only(bottom: bottomInset + 140),
+                          decoration: const InputDecoration(
+                            labelText: 'Date (dd-mm-yyyy)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: _selectedShop,
+                                decoration: const InputDecoration(
+                                  labelText: 'Shop Name (Optional)',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: globalShops.map((shop) {
+                                  return DropdownMenuItem(
+                                    value: shop.name,
+                                    child: Text(shop.name),
+                                  );
+                                }).toList(),
+                                onChanged: (val) {
+                                  setState(() {
+                                    _selectedShop = val;
+                                  });
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              icon: const Icon(Icons.add_circle, color: Colors.green, size: 36),
+                              onPressed: _addNewShopDialog,
+                              tooltip: 'Add Shop',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          value: _selectedCategory ?? 'All Categories',
+                          decoration: const InputDecoration(
+                            labelText: 'Item Category (Optional)',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: categoryNames.map((cat) {
+                            return DropdownMenuItem(
+                              value: cat,
+                              child: Text(cat),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedCategory = val == 'All Categories' ? null : val;
+                              _loadItemsForSelection();
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Select Items, Qty & Rate:',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+                              onPressed: _addNewItemDialog,
+                              icon: const Icon(Icons.add, size: 18),
+                              label: const Text('Add Item'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                     ),
-                    items: globalShops.map((shop) {
-                      return DropdownMenuItem(
-                        value: shop.name,
-                        child: Text(shop.name),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      setState(() {
-                        _selectedShop = val;
-                      });
-                    },
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton(
-                  icon: const Icon(Icons.add_circle, color: Colors.green, size: 36),
-                  onPressed: _addNewShopDialog,
-                  tooltip: 'Add Shop',
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: _selectedCategory ?? 'All Categories',
-              decoration: const InputDecoration(
-                labelText: 'Item Category (Optional)',
-                border: OutlineInputBorder(),
-              ),
-              items: categoryNames.map((cat) {
-                return DropdownMenuItem(
-                  value: cat,
-                  child: Text(cat),
-                );
-              }).toList(),
-              onChanged: (val) {
-                setState(() {
-                  _selectedCategory = val == 'All Categories' ? null : val;
-                  _loadItemsForSelection();
-                });
-              },
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Select Items, Qty & Rate:',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
-                  onPressed: _addNewItemDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add Item'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _formItems.length,
-                itemBuilder: (context, index) {
-                  final item = _formItems[index];
-                  String dynamicHint = '1/2, 250, 250gm, 1kg';
-                  if (item.unitType == 'Liquid (Ltr/ml)') {
-                    dynamicHint = '1/2, 250, 250ml, 1ltr';
-                  } else if (item.unitType == 'Pocket') {
-                    dynamicHint = '1, 2*200gm, 2';
-                  } else if (item.unitType == 'Number (No)') {
-                    dynamicHint = '5, 10, 2*10';
-                  }
-                  return Card(
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
-                      child: Row(
-                        children: [
-                          Checkbox(
-                            value: item.isSelected,
-                            activeColor: Colors.green,
-                            onChanged: (bool? val) {
-                              setState(() {
-                                item.isSelected = val ?? false;
-                              });
-                            },
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset > 0 ? 24 : 12),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final item = _formItems[index];
+                        String dynamicHint = '1/2, 250, 250gm, 1kg';
+                        if (item.unitType == 'Liquid (Ltr/ml)') {
+                          dynamicHint = '1/2, 250, 250ml, 1ltr';
+                        } else if (item.unitType == 'Pocket') {
+                          dynamicHint = '1, 2*200gm, 2';
+                        } else if (item.unitType == 'Number (No)') {
+                          dynamicHint = '5, 10, 2*10';
+                        }
+                        return Card(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+                            child: Row(
                               children: [
-                                Text(
-                                  item.name,
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                ),
-                                const SizedBox(height: 2),
-                                InkWell(
-                                  onTap: () {
+                                Checkbox(
+                                  value: item.isSelected,
+                                  activeColor: Colors.green,
+                                  onChanged: (bool? val) {
                                     setState(() {
-                                      item.toggleUnitType();
-                                      item.calculateAmount();
+                                      item.isSelected = val ?? false;
                                     });
                                   },
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.name,
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      InkWell(
+                                        onTap: () {
+                                          setState(() {
+                                            item.toggleUnitType();
+                                            item.calculateAmount();
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                          decoration: BoxDecoration(
+                                            color: Colors.orange[100],
+                                            borderRadius: BorderRadius.circular(3),
+                                            border: Border.all(color: Colors.orange),
+                                          ),
+                                          child: Text(
+                                            item.unitType,
+                                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.deepOrange),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  flex: 1,
+                                  child: TextField(
+                                    controller: _qtyControllers[item.id],
+                                    scrollPadding: EdgeInsets.only(bottom: bottomInset + 140),
+                                    decoration: InputDecoration(
+                                      labelText: 'Qty',
+                                      hintText: dynamicHint,
+                                      isDense: true,
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    onChanged: (val) {
+                                      setState(() {
+                                        item.qtyText = val;
+                                        item.calculateAmount();
+                                      });
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  flex: 1,
+                                  child: TextField(
+                                    controller: _rateControllers[item.id],
+                                    keyboardType: TextInputType.number,
+                                    scrollPadding: EdgeInsets.only(bottom: bottomInset + 140),
+                                    decoration: const InputDecoration(
+                                      labelText: 'Rate',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    onChanged: (val) {
+                                      setState(() {
+                                        item.rate = double.tryParse(val) ?? 0.0;
+                                        item.calculateAmount();
+                                      });
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  flex: 1,
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
                                     decoration: BoxDecoration(
-                                      color: Colors.orange[100],
-                                      borderRadius: BorderRadius.circular(3),
-                                      border: Border.all(color: Colors.orange),
+                                      border: Border.all(color: Colors.grey),
+                                      borderRadius: BorderRadius.circular(4),
+                                      color: Colors.grey[100],
                                     ),
                                     child: Text(
-                                      item.unitType,
-                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.deepOrange),
+                                      '₹${item.amount.toStringAsFixed(2)}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green),
+                                      textAlign: TextAlign.center,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            flex: 1,
-                            child: TextField(
-                              controller: _qtyControllers[item.id],
-                              decoration: InputDecoration(
-                                labelText: 'Qty',
-                                hintText: dynamicHint,
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                              ),
-                              onChanged: (val) {
-                                setState(() {
-                                  item.qtyText = val;
-                                  item.calculateAmount();
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            flex: 1,
-                            child: TextField(
-                              controller: _rateControllers[item.id],
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Rate',
-                                isDense: true,
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (val) {
-                                setState(() {
-                                  item.rate = double.tryParse(val) ?? 0.0;
-                                  item.calculateAmount();
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            flex: 1,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey),
-                                borderRadius: BorderRadius.circular(4),
-                                color: Colors.grey[100],
-                              ),
-                              child: Text(
-                                '₹${item.amount.toStringAsFixed(2)}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green),
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
+                      childCount: _formItems.length,
                     ),
-                  );
-                },
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.green[50],
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.green),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Grand Total:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  Text(
-                    '₹${_grandTotal.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.green),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
-                onPressed: () async {
-                  List<ShoppingItem> selectedList = _formItems.where((element) => element.isSelected).toList();
-                  if (selectedList.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Please select at least one item!')),
-                    );
-                    return;
-                  }
-                  // Sort selected items alphabetically before saving
-                  selectedList.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-
-                  setState(() {
-                    if (widget.editingEntry != null) {
-                      widget.editingEntry!.date = _dateController.text;
-                      widget.editingEntry!.shopName = _selectedShop;
-                      widget.editingEntry!.categoryName = _selectedCategory;
-                      widget.editingEntry!.selectedItems = selectedList;
-                      widget.editingEntry!.grandTotal = _grandTotal;
-                    } else {
-                      globalRequiredLists.add(RequiredListEntry(
-                        id: DateTime.now().toString(),
-                        date: _dateController.text,
-                        shopName: _selectedShop,
-                        categoryName: _selectedCategory,
-                        selectedItems: selectedList,
-                        grandTotal: _grandTotal,
-                      ));
-                    }
-                  });
-                  await saveShoppingDataToPrefs();
-                  Navigator.pop(context);
-                },
-                child: Text(
-                  widget.editingEntry == null ? 'Save Required List' : 'Update Required List',
-                  style: const TextStyle(fontSize: 16, color: Colors.white),
-                ),
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.green[50],
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.green),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Grand Total:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text(
+                        '₹${_grandTotal.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.green),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: () async {
+                      List<ShoppingItem> selectedList = _formItems.where((element) => element.isSelected).toList();
+                      if (selectedList.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Please select at least one item!')),
+                        );
+                        return;
+                      }
+                      selectedList.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+                      setState(() {
+                        if (widget.editingEntry != null) {
+                          widget.editingEntry!.date = _dateController.text;
+                          widget.editingEntry!.shopName = _selectedShop;
+                          widget.editingEntry!.categoryName = _selectedCategory;
+                          widget.editingEntry!.selectedItems = selectedList;
+                          widget.editingEntry!.grandTotal = _grandTotal;
+                        } else {
+                          globalRequiredLists.add(RequiredListEntry(
+                            id: DateTime.now().toString(),
+                            date: _dateController.text,
+                            shopName: _selectedShop,
+                            categoryName: _selectedCategory,
+                            selectedItems: selectedList,
+                            grandTotal: _grandTotal,
+                          ));
+                        }
+                      });
+                      await saveShoppingDataToPrefs();
+                      Navigator.pop(context);
+                    },
+                    child: Text(
+                      widget.editingEntry == null ? 'Save Required List' : 'Update Required List',
+                      style: const TextStyle(fontSize: 16, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
