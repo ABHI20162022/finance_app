@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'activation_screen.dart';
 // --- Models ---
 class EmiPaidRecord {
   String id;
@@ -10,7 +10,6 @@ class EmiPaidRecord {
   double paidAmount;
   double fine;
   double remainingAmount;
-
   EmiPaidRecord({
     required this.id,
     required this.paidDate,
@@ -20,7 +19,6 @@ class EmiPaidRecord {
     required this.remainingAmount,
   });
 }
-
 class EmiEntryItem {
   String id;
   String emiName;
@@ -32,7 +30,6 @@ class EmiEntryItem {
   double totalLoanAmount;
   double perMonthEmi;
   List<EmiPaidRecord> paidRecords;
-
   EmiEntryItem({
     required this.id,
     required this.emiName,
@@ -46,19 +43,16 @@ class EmiEntryItem {
     required this.paidRecords,
   });
 }
-
 class EmiCategory {
   String id;
   String name;
   List<EmiEntryItem> entries;
-
   EmiCategory({
     required this.id,
     required this.name,
     required this.entries,
   });
 }
-
 class LoanTakenEntry {
   String id;
   String note;
@@ -73,7 +67,6 @@ class LoanTakenEntry {
   bool isClosed;
   String? repaidDate; // dd-mm-yyyy
   double? repaidAmount;
-
   LoanTakenEntry({
     required this.id,
     required this.note,
@@ -89,22 +82,18 @@ class LoanTakenEntry {
     this.repaidDate,
     this.repaidAmount,
   });
-
   double get totalAmount => principalAmount + bankCharges + interest;
 }
-
 class LoanTakenPerson {
   String id;
   String name;
   List<LoanTakenEntry> entries;
-
   LoanTakenPerson({
     required this.id,
     required this.name,
     required this.entries,
   });
 }
-
 class SimpleLoanRecord {
   String id;
   String title; // Loan Taken Person / Borrower name
@@ -118,7 +107,6 @@ class SimpleLoanRecord {
   String loanType; // 'Loan Given'
   String date; // Loan Date dd-mm-yyyy (Taken Date)
   bool isClosed;
-
   SimpleLoanRecord({
     required this.id,
     required this.title,
@@ -133,19 +121,15 @@ class SimpleLoanRecord {
     required this.date,
     this.isClosed = false,
   });
-
   bool get hasInterest => interest > 0.0;
-
   double get totalAmount => hasInterest ? (amount + interest) : amount;
 }
-
 class TenureBreakdown {
   final int years;
   final int months;
   final int days;
   final double interest;
   final double totalMonthsForInterest;
-
   TenureBreakdown({
     required this.years,
     required this.months,
@@ -153,17 +137,14 @@ class TenureBreakdown {
     required this.interest,
     required this.totalMonthsForInterest,
   });
-
   String get bracketLabel =>
       '($years ${years == 1 ? "Year" : "Years"}, $months ${months == 1 ? "Month" : "Months"}, $days ${days == 1 ? "Day" : "Days"})';
 }
-
 // Global Storage
 List<EmiCategory> globalEmiCategories = [];
 List<LoanTakenPerson> globalLoanTakenPersons = [];
 List<SimpleLoanRecord> globalLoanRecords = [];
 List<String> globalLoanGivenPersons = [];
-
 // Confirmation Dialog Helper for all Deletes
 Future<bool> _confirmDeleteDialog(
   BuildContext context, {
@@ -201,11 +182,9 @@ Future<bool> _confirmDeleteDialog(
   );
   return result == true;
 }
-
 // Local Storage Helpers
 Future<void> saveAllAssetsLoansData() async {
   final prefs = await SharedPreferences.getInstance();
-
   final emiData = globalEmiCategories
       .map((cat) => {
             'id': cat.id,
@@ -236,7 +215,6 @@ Future<void> saveAllAssetsLoansData() async {
           })
       .toList();
   await prefs.setString('saved_emi_categories_v6', jsonEncode(emiData));
-
   final loanTakenPersonsData = globalLoanTakenPersons
       .map((p) => {
             'id': p.id,
@@ -262,7 +240,6 @@ Future<void> saveAllAssetsLoansData() async {
       .toList();
   await prefs.setString(
       'saved_loan_taken_persons_v4', jsonEncode(loanTakenPersonsData));
-
   final loanRecordsData = globalLoanRecords
       .map((rec) => {
             'id': rec.id,
@@ -280,14 +257,11 @@ Future<void> saveAllAssetsLoansData() async {
           })
       .toList();
   await prefs.setString('saved_loan_records_v7', jsonEncode(loanRecordsData));
-
   await prefs.setString(
       'saved_loan_given_persons_v1', jsonEncode(globalLoanGivenPersons));
 }
-
 Future<void> loadAllAssetsLoansData() async {
   final prefs = await SharedPreferences.getInstance();
-
   final emiStr = prefs.getString('saved_emi_categories_v6');
   if (emiStr != null && emiStr.isNotEmpty) {
     final decoded = jsonDecode(emiStr);
@@ -334,7 +308,6 @@ Future<void> loadAllAssetsLoansData() async {
   } else {
     globalEmiCategories = [];
   }
-
   final personsStr = prefs.getString('saved_loan_taken_persons_v4') ??
       prefs.getString('saved_loan_taken_persons_v3') ??
       prefs.getString('saved_loan_taken_persons_v2') ??
@@ -375,7 +348,6 @@ Future<void> loadAllAssetsLoansData() async {
   } else {
     globalLoanTakenPersons = [];
   }
-
   final loanRecStr = prefs.getString('saved_loan_records_v7') ??
       prefs.getString('saved_loan_records_v6');
   if (loanRecStr != null && loanRecStr.isNotEmpty) {
@@ -405,7 +377,6 @@ Future<void> loadAllAssetsLoansData() async {
   } else {
     globalLoanRecords = [];
   }
-
   final givenPersonsStr = prefs.getString('saved_loan_given_persons_v1');
   final Set<String> personSet = {};
   if (givenPersonsStr != null && givenPersonsStr.isNotEmpty) {
@@ -426,7 +397,6 @@ Future<void> loadAllAssetsLoansData() async {
   }
   globalLoanGivenPersons = personSet.toList();
 }
-
 double getActiveLoanTakenTotal() {
   double total = 0.0;
   for (var person in globalLoanTakenPersons) {
@@ -438,7 +408,6 @@ double getActiveLoanTakenTotal() {
   }
   return total;
 }
-
 DateTime? _parseDate(String dateStr) {
   try {
     final parts = dateStr.trim().split('-');
@@ -451,16 +420,13 @@ DateTime? _parseDate(String dateStr) {
   } catch (_) {}
   return null;
 }
-
 String _todayFormatted() {
   final now = DateTime.now();
   return '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year}';
 }
-
 int _daysInMonth(int year, int month) {
   return DateTime(year, month + 1, 0).day;
 }
-
 TenureBreakdown _calculateTenureBreakdown({
   required double principal,
   required double rate,
@@ -480,15 +446,12 @@ TenureBreakdown _calculateTenureBreakdown({
       totalMonthsForInterest: 0.0,
     );
   }
-
   final DateTime start = DateTime(startRaw.year, startRaw.month, startRaw.day);
   final DateTime end = DateTime(endRaw.year, endRaw.month, endRaw.day);
-
   int years = 0;
   int months = 0;
   int days = 0;
   double totalMonthsForInterest = 0.0;
-
   if (useFixed30DaysMonth) {
     final int totalDays = end.difference(start).inDays;
     final int totalMonths = totalDays ~/ 30;
@@ -525,7 +488,6 @@ TenureBreakdown _calculateTenureBreakdown({
     totalMonthsForInterest =
         totalFullMonths + (remainingDays / currentMonthDays);
   }
-
   double interest = 0.0;
   if (principal > 0 && rate > 0) {
     if (rateType == 'percent') {
@@ -535,7 +497,6 @@ TenureBreakdown _calculateTenureBreakdown({
       interest = (principal / 100.0) * rate * totalMonthsForInterest;
     }
   }
-
   return TenureBreakdown(
     years: years,
     months: months,
@@ -544,30 +505,25 @@ TenureBreakdown _calculateTenureBreakdown({
     totalMonthsForInterest: totalMonthsForInterest,
   );
 }
-
 // ============================================================================
 // MAIN SCREEN: Only "Loan" and "Loan Given"
 // ============================================================================
 class AssetsLiabilitiesScreen extends StatefulWidget {
   const AssetsLiabilitiesScreen({super.key});
-
   @override
   State<AssetsLiabilitiesScreen> createState() =>
       _AssetsLiabilitiesScreenState();
 }
-
 class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
   @override
   void initState() {
     super.initState();
     _initData();
   }
-
   Future<void> _initData() async {
     await loadAllAssetsLoansData();
     if (mounted) setState(() {});
   }
-
   double get _totalEmiLoanAmount {
     double total = 0.0;
     for (var cat in globalEmiCategories) {
@@ -580,16 +536,13 @@ class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
     }
     return total;
   }
-
   double _getLoanTypeTotal(String type) {
     return globalLoanRecords
         .where((r) => r.loanType == type && !r.isClosed)
         .fold(0.0, (sum, r) => sum + r.totalAmount);
   }
-
   double get _combinedLoanTotal =>
       _totalEmiLoanAmount + getActiveLoanTakenTotal();
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -660,7 +613,6 @@ class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
       ),
     );
   }
-
   Widget _buildVerticalOptionCard({
     required String title,
     required String subtitle,
@@ -709,17 +661,14 @@ class _AssetsLiabilitiesScreenState extends State<AssetsLiabilitiesScreen> {
     );
   }
 }
-
 // ============================================================================
 // SUB-MENU SCREEN INSIDE "LOAN": EMI & Loan Taken
 // ============================================================================
 class LoanSubMenuScreen extends StatefulWidget {
   const LoanSubMenuScreen({super.key});
-
   @override
   State<LoanSubMenuScreen> createState() => _LoanSubMenuScreenState();
 }
-
 class _LoanSubMenuScreenState extends State<LoanSubMenuScreen> {
   double get _totalEmiLoanAmount {
     double total = 0.0;
@@ -733,9 +682,7 @@ class _LoanSubMenuScreenState extends State<LoanSubMenuScreen> {
     }
     return total;
   }
-
   double get _totalLoanTaken => getActiveLoanTakenTotal();
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -871,28 +818,23 @@ class _LoanSubMenuScreenState extends State<LoanSubMenuScreen> {
     );
   }
 }
-
 // ============================================================================
 // LOAN TAKEN MAIN SCREEN: 4 Tabs ("Add Person", "Statement", "Interest", "Bank Charges")
 // ============================================================================
 class LoanTakenMainScreen extends StatefulWidget {
   const LoanTakenMainScreen({super.key});
-
   @override
   State<LoanTakenMainScreen> createState() => _LoanTakenMainScreenState();
 }
-
 class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
   final TextEditingController _fromDateController = TextEditingController();
   final TextEditingController _toDateController = TextEditingController();
-
   @override
   void dispose() {
     _fromDateController.dispose();
     _toDateController.dispose();
     super.dispose();
   }
-
   void _openAddEditPersonDialog({LoanTakenPerson? editingPerson}) {
     final nameController =
         TextEditingController(text: editingPerson?.name ?? '');
@@ -919,6 +861,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 if (nameController.text.trim().isNotEmpty) {
                   setState(() {
                     if (editingPerson != null) {
@@ -944,7 +887,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
       },
     );
   }
-
   void _openRepayLoanDialog(LoanTakenPerson person, LoanTakenEntry entry) {
     final repayDateController = TextEditingController(text: _todayFormatted());
     final repayAmtController =
@@ -986,6 +928,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 final double paid =
                     double.tryParse(repayAmtController.text.trim()) ??
                         entry.totalAmount;
@@ -1007,7 +950,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
       },
     );
   }
-
   Widget _buildAddPersonTab() {
     return Scaffold(
       body: globalLoanTakenPersons.isEmpty
@@ -1067,6 +1009,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                               icon: const Icon(Icons.delete,
                                   size: 18, color: Colors.red),
                               onPressed: () async {
+                                if (!await ActivationHelper.ensureCanModify(context)) return;
                                 final confirmed = await _confirmDeleteDialog(
                                   context,
                                   title: 'Delete Person',
@@ -1146,7 +1089,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
       ),
     );
   }
-
   Widget _buildStatementTab() {
     final List<dynamic> activeRows = [];
     for (var person in globalLoanTakenPersons) {
@@ -1160,7 +1102,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
         0.0,
         (sum, item) =>
             sum + ((item['entry'] as LoanTakenEntry).totalAmount));
-
     return Padding(
       padding: const EdgeInsets.all(10.0),
       child: Column(
@@ -1249,7 +1190,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
       ),
     );
   }
-
   Widget _buildChargesTab({required bool isInterest}) {
     final DateTime? fromDate = _parseDate(_fromDateController.text);
     final DateTime? toDate = _parseDate(_toDateController.text);
@@ -1280,7 +1220,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
     }
     final double totalAmount = rows.fold(
         0.0, (sum, item) => sum + ((item['amount'] as num).toDouble()));
-
     return Padding(
       padding: const EdgeInsets.all(10.0),
       child: Column(
@@ -1420,6 +1359,7 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
                                     ? 'Delete Interest'
                                     : 'Delete Bank Charges',
                                 onPressed: () async {
+                                  if (!await ActivationHelper.ensureCanModify(context)) return;
                                   final confirmed = await _confirmDeleteDialog(
                                     context,
                                     title: isInterest
@@ -1451,7 +1391,6 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -1491,19 +1430,16 @@ class _LoanTakenMainScreenState extends State<LoanTakenMainScreen> {
     );
   }
 }
-
 // ============================================================================
 // PERSON ENTRIES SCREEN (Rate of Interest, Rate Type, Repayment Tenure & Auto Interest)
 // ============================================================================
 class LoanTakenPersonEntriesScreen extends StatefulWidget {
   final LoanTakenPerson person;
   const LoanTakenPersonEntriesScreen({super.key, required this.person});
-
   @override
   State<LoanTakenPersonEntriesScreen> createState() =>
       _LoanTakenPersonEntriesScreenState();
 }
-
 class _LoanTakenPersonEntriesScreenState
     extends State<LoanTakenPersonEntriesScreen> {
   String _defaultRateTypeForPerson() {
@@ -1511,7 +1447,6 @@ class _LoanTakenPersonEntriesScreenState
         ? 'percent'
         : 'rupees';
   }
-
   void _openAddEditLoanEntryDialog({LoanTakenEntry? editingEntry}) {
     final noteController =
         TextEditingController(text: editingEntry?.note ?? '');
@@ -1538,7 +1473,6 @@ class _LoanTakenPersonEntriesScreenState
         text: editingEntry != null && editingEntry.interest > 0
             ? editingEntry.interest.toString()
             : '');
-
     showDialog(
       context: context,
       builder: (context) {
@@ -1561,7 +1495,6 @@ class _LoanTakenPersonEntriesScreenState
               useFixed30DaysMonth: useFixed30DaysMonth,
             );
             final double totalLoanAmount = principal + charges + interest;
-
             return AlertDialog(
               title: Text(editingEntry == null
                   ? 'Add Entry - ${widget.person.name}'
@@ -1775,6 +1708,7 @@ class _LoanTakenPersonEntriesScreenState
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () async {
+                    if (!await ActivationHelper.ensureCanModify(context)) return;
                     if (principalController.text.trim().isNotEmpty) {
                       final String dateStr =
                           dateController.text.trim().isNotEmpty
@@ -1828,7 +1762,6 @@ class _LoanTakenPersonEntriesScreenState
       },
     );
   }
-
   void _openRepayDialog(LoanTakenEntry entry) {
     final repayDateController = TextEditingController(text: _todayFormatted());
     final repayAmtController =
@@ -1870,6 +1803,7 @@ class _LoanTakenPersonEntriesScreenState
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 final double paid =
                     double.tryParse(repayAmtController.text.trim()) ??
                         entry.totalAmount;
@@ -1891,14 +1825,12 @@ class _LoanTakenPersonEntriesScreenState
       },
     );
   }
-
   @override
   Widget build(BuildContext context) {
     final activeEntries =
         widget.person.entries.where((e) => !e.isClosed).toList();
     final double activeTotal =
         activeEntries.fold(0.0, (sum, item) => sum + item.totalAmount);
-
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.person.name} - Loans',
@@ -1966,7 +1898,6 @@ class _LoanTakenPersonEntriesScreenState
                           entry.repaymentTenureDate.isNotEmpty
                               ? ' ${breakdown.bracketLabel}'
                               : '';
-
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: Padding(
@@ -2032,6 +1963,7 @@ class _LoanTakenPersonEntriesScreenState
                                     icon: const Icon(Icons.delete,
                                         size: 18, color: Colors.red),
                                     onPressed: () async {
+                                      if (!await ActivationHelper.ensureCanModify(context)) return;
                                       final confirmed = await _confirmDeleteDialog(
                                         context,
                                         title: 'Delete Loan Entry',
@@ -2066,29 +1998,24 @@ class _LoanTakenPersonEntriesScreenState
     );
   }
 }
-
 // ============================================================================
 // EMI MAIN SCREEN: 2 Tabs ("Add EMI" & "EMI Statement")
 // ============================================================================
 class EmiMainScreen extends StatefulWidget {
   const EmiMainScreen({super.key});
-
   @override
   State<EmiMainScreen> createState() => _EmiMainScreenState();
 }
-
 class _EmiMainScreenState extends State<EmiMainScreen> {
   String selectedFilterEmiName = 'All';
   final TextEditingController fromDateController = TextEditingController();
   final TextEditingController toDateController = TextEditingController();
-
   @override
   void dispose() {
     fromDateController.dispose();
     toDateController.dispose();
     super.dispose();
   }
-
   void _openAddEditEmiCategoryDialog({EmiCategory? editingCat}) {
     final nameController = TextEditingController(text: editingCat?.name ?? '');
     showDialog(
@@ -2114,6 +2041,7 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 if (nameController.text.trim().isNotEmpty) {
                   setState(() {
                     if (editingCat != null) {
@@ -2139,7 +2067,6 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
       },
     );
   }
-
   Widget _buildAddEmiTab() {
     return Scaffold(
       body: globalEmiCategories.isEmpty
@@ -2198,6 +2125,7 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
                           icon: const Icon(Icons.delete,
                               size: 18, color: Colors.red),
                           onPressed: () async {
+                            if (!await ActivationHelper.ensureCanModify(context)) return;
                             final confirmed = await _confirmDeleteDialog(
                               context,
                               title: 'Delete EMI Category',
@@ -2228,7 +2156,6 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
       ),
     );
   }
-
   Widget _buildEmiStatementTab() {
     final List<EmiEntryItem> allActiveEntries = [];
     for (var cat in globalEmiCategories) {
@@ -2267,7 +2194,6 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
     }).toList();
     final double grandTotal =
         filteredEntries.fold(0.0, (sum, item) => sum + item.totalLoanAmount);
-
     return Padding(
       padding: const EdgeInsets.all(8.0),
       child: Column(
@@ -2493,7 +2419,6 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -2524,19 +2449,16 @@ class _EmiMainScreenState extends State<EmiMainScreen> {
     );
   }
 }
-
 // ============================================================================
 // EMI CATEGORY ENTRIES SCREEN
 // ============================================================================
 class EmiCategoryEntriesScreen extends StatefulWidget {
   final EmiCategory emiCategory;
   const EmiCategoryEntriesScreen({super.key, required this.emiCategory});
-
   @override
   State<EmiCategoryEntriesScreen> createState() =>
       _EmiCategoryEntriesScreenState();
 }
-
 class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
   void _openAddEditEmiEntryDialog({EmiEntryItem? editingEntry}) {
     final emiNameController = TextEditingController(
@@ -2551,7 +2473,6 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
         text: editingEntry != null ? editingEntry.interest.toString() : '0');
     final numEmisController = TextEditingController(
         text: editingEntry != null ? editingEntry.numberOfEmis.toString() : '12');
-
     showDialog(
       context: context,
       builder: (context) {
@@ -2567,7 +2488,6 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
             final double totalLoanAmount = loanAmt + charges + interest;
             final double perMonthEmi =
                 numEmis > 0 ? totalLoanAmount / numEmis : 0.0;
-
             return AlertDialog(
               title: Text(
                   editingEntry == null ? 'Add EMI Entry' : 'Edit EMI Entry'),
@@ -2696,6 +2616,7 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () async {
+                    if (!await ActivationHelper.ensureCanModify(context)) return;
                     if (emiNameController.text.trim().isNotEmpty &&
                         loanAmtController.text.trim().isNotEmpty) {
                       final String dateStr =
@@ -2742,13 +2663,11 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
       },
     );
   }
-
   void _openPayEmiDialog(EmiEntryItem entry) {
     final paidDateController = TextEditingController(text: _todayFormatted());
     final paidAmountController =
         TextEditingController(text: entry.perMonthEmi.toStringAsFixed(2));
     final fineController = TextEditingController(text: '0');
-
     showDialog(
       context: context,
       builder: (context) {
@@ -2795,6 +2714,7 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 final double paidAmt =
                     double.tryParse(paidAmountController.text.trim()) ?? 0.0;
                 final double fineAmt =
@@ -2829,7 +2749,6 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
       },
     );
   }
-
   @override
   Widget build(BuildContext context) {
     final List<EmiEntryItem> activeEntries = widget.emiCategory.entries.where((e) {
@@ -2838,7 +2757,6 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
     }).toList();
     final double categoryTotal =
         activeEntries.fold(0.0, (sum, item) => sum + item.totalLoanAmount);
-
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.emiCategory.name} - EMI Entries',
@@ -2957,6 +2875,7 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
                                     icon: const Icon(Icons.delete,
                                         size: 18, color: Colors.red),
                                     onPressed: () async {
+                                      if (!await ActivationHelper.ensureCanModify(context)) return;
                                       final confirmed = await _confirmDeleteDialog(
                                         context,
                                         title: 'Delete EMI Entry',
@@ -2992,36 +2911,30 @@ class _EmiCategoryEntriesScreenState extends State<EmiCategoryEntriesScreen> {
     );
   }
 }
-
 // ============================================================================
 // SCREEN FOR "LOAN GIVEN": 2 Tabs ("Loan Given Person" & "Loan Statement")
 // ============================================================================
 class SimpleLoanTypeScreen extends StatefulWidget {
   final String loanType;
   final Color themeColor;
-
   const SimpleLoanTypeScreen({
     super.key,
     required this.loanType,
     required this.themeColor,
   });
-
   @override
   State<SimpleLoanTypeScreen> createState() => _SimpleLoanTypeScreenState();
 }
-
 class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
   final TextEditingController fromDateController = TextEditingController();
   final TextEditingController toDateController = TextEditingController();
   String selectedFilterPerson = 'All';
-
   @override
   void dispose() {
     fromDateController.dispose();
     toDateController.dispose();
     super.dispose();
   }
-
   List<String> _getAvailableGivenPersons({String? includePerson}) {
     final Set<String> names = {};
     for (var p in globalLoanGivenPersons) {
@@ -3037,7 +2950,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     }
     return names.toList();
   }
-
   void _openAddGivenPersonDialog({String? editingPerson}) {
     final personCtrl = TextEditingController(text: editingPerson ?? '');
     showDialog(
@@ -3065,6 +2977,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                 foregroundColor: Colors.white,
               ),
               onPressed: () async {
+                if (!await ActivationHelper.ensureCanModify(context)) return;
                 final clean = personCtrl.text.trim();
                 if (clean.isNotEmpty) {
                   setState(() {
@@ -3096,7 +3009,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       },
     );
   }
-
   void _openAddEditLoanRecordDialog({
     SimpleLoanRecord? editingRecord,
     String? presetGivenPerson,
@@ -3109,7 +3021,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
         : (presetGivenPerson != null && presetGivenPerson.isNotEmpty
             ? presetGivenPerson
             : (availablePersons.isNotEmpty ? availablePersons.first : null));
-
     final newPersonInlineController = TextEditingController();
     final takenPersonController =
         TextEditingController(text: editingRecord?.title ?? '');
@@ -3124,7 +3035,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     final repaymentDateController =
         TextEditingController(text: editingRecord?.repaymentDate ?? '');
     bool useFixed30DaysMonth = editingRecord?.useFixed30DaysMonth ?? false;
-
     showDialog(
       context: context,
       builder: (context) {
@@ -3135,7 +3045,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
             final double rate =
                 double.tryParse(rateController.text.trim()) ?? 0.0;
             final String repDateStr = repaymentDateController.text.trim();
-
             final TenureBreakdown breakdown = _calculateTenureBreakdown(
               principal: amt,
               rate: rate,
@@ -3144,7 +3053,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
               repaymentTenureDateStr: repDateStr,
               useFixed30DaysMonth: useFixed30DaysMonth,
             );
-
             final bool hasInterestRateAndDate =
                 amt > 0 && rate > 0 && repDateStr.isNotEmpty;
             final double calculatedInterest =
@@ -3152,7 +3060,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
             final double totalWithOptionalInterest = hasInterestRateAndDate
                 ? (amt + calculatedInterest)
                 : amt;
-
             return AlertDialog(
               title: Text(editingRecord == null
                   ? 'Add ${widget.loanType} Entry'
@@ -3315,6 +3222,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () async {
+                    if (!await ActivationHelper.ensureCanModify(context)) return;
                     final String typedNewPerson =
                         newPersonInlineController.text.trim();
                     final String finalGivenPerson = typedNewPerson.isNotEmpty
@@ -3322,7 +3230,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                         : (selectedGivenPerson ?? '').trim();
                     final String finalTakenPerson =
                         takenPersonController.text.trim();
-
                     if (finalGivenPerson.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
@@ -3339,16 +3246,13 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                       );
                       return;
                     }
-
                     final String dateStr = dateController.text.trim().isNotEmpty
                         ? dateController.text.trim()
                         : _todayFormatted();
-
                     setState(() {
                       if (!globalLoanGivenPersons.contains(finalGivenPerson)) {
                         globalLoanGivenPersons.add(finalGivenPerson);
                       }
-
                       if (editingRecord != null) {
                         editingRecord.loanGivenPerson = finalGivenPerson;
                         editingRecord.title = finalTakenPerson;
@@ -3389,7 +3293,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       },
     );
   }
-
   Widget _buildLoanGivenPersonTab() {
     final persons = _getAvailableGivenPersons();
     return Scaffold(
@@ -3414,7 +3317,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                     .toList();
                 final double personTotal =
                     personRecords.fold(0.0, (sum, r) => sum + r.totalAmount);
-
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
@@ -3452,6 +3354,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                           icon: const Icon(Icons.delete,
                               size: 18, color: Colors.red),
                           onPressed: () async {
+                            if (!await ActivationHelper.ensureCanModify(context)) return;
                             final confirmed = await _confirmDeleteDialog(
                               context,
                               title: 'Delete Loan Given Person',
@@ -3480,7 +3383,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       ),
     );
   }
-
   Widget _buildLoanStatementTab() {
     final DateTime? fromDate = _parseDate(fromDateController.text.trim());
     final DateTime? toDate = _parseDate(toDateController.text.trim());
@@ -3488,7 +3390,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     if (!personFilterOptions.contains(selectedFilterPerson)) {
       selectedFilterPerson = 'All';
     }
-
     final records = globalLoanRecords.where((r) {
       if (r.loanType != widget.loanType || r.isClosed) return false;
       if (selectedFilterPerson != 'All' &&
@@ -3504,9 +3405,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       }
       return true;
     }).toList();
-
     final double total = records.fold(0.0, (sum, r) => sum + r.totalAmount);
-
     return Scaffold(
       body: Column(
         children: [
@@ -3622,7 +3521,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                       final String givenPersonText = rec.loanGivenPerson.isNotEmpty
                           ? rec.loanGivenPerson
                           : '-';
-
                       return Card(
                         margin: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 4),
@@ -3682,6 +3580,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                                         tooltip:
                                             'Mark as Closed (Move to History)',
                                         onPressed: () async {
+                                          if (!await ActivationHelper.ensureCanModify(context)) return;
                                           setState(() {
                                             if (rec.repaymentDate
                                                 .trim()
@@ -3705,6 +3604,7 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
                                         icon: const Icon(Icons.delete,
                                             size: 18, color: Colors.red),
                                         onPressed: () async {
+                                          if (!await ActivationHelper.ensureCanModify(context)) return;
                                           final confirmed =
                                               await _confirmDeleteDialog(
                                             context,
@@ -3741,7 +3641,6 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -3772,14 +3671,12 @@ class _SimpleLoanTypeScreenState extends State<SimpleLoanTypeScreen> {
     );
   }
 }
-
 // ============================================================================
 // MASTER HISTORY SCREEN (EMI, Loan Taken, Loan Given)
 // ============================================================================
 class MasterHistoryScreen extends StatelessWidget {
   final String initialTabType;
   const MasterHistoryScreen({super.key, required this.initialTabType});
-
   int _getInitialIndex(String type) {
     switch (type) {
       case 'EMI':
@@ -3792,7 +3689,6 @@ class MasterHistoryScreen extends StatelessWidget {
         return 0;
     }
   }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -3826,14 +3722,11 @@ class MasterHistoryScreen extends StatelessWidget {
     );
   }
 }
-
 class LoanTakenHistoryTab extends StatefulWidget {
   const LoanTakenHistoryTab({super.key});
-
   @override
   State<LoanTakenHistoryTab> createState() => _LoanTakenHistoryTabState();
 }
-
 class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
   @override
   Widget build(BuildContext context) {
@@ -3845,7 +3738,6 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
         }
       }
     }
-
     return closedItems.isEmpty
         ? const Center(
             child: Text('No repaid / closed loan taken history found.',
@@ -3918,6 +3810,7 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
                                 label: const Text('Restore',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  if (!await ActivationHelper.ensureCanModify(context)) return;
                                   setState(() {
                                     entry.isClosed = false;
                                   });
@@ -3933,6 +3826,7 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
                                 label: const Text('Delete',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  if (!await ActivationHelper.ensureCanModify(context)) return;
                                   final confirmed = await _confirmDeleteDialog(
                                     context,
                                     title: 'Delete History Record',
@@ -3958,14 +3852,11 @@ class _LoanTakenHistoryTabState extends State<LoanTakenHistoryTab> {
           );
   }
 }
-
 class EmiHistoryTab extends StatefulWidget {
   const EmiHistoryTab({super.key});
-
   @override
   State<EmiHistoryTab> createState() => _EmiHistoryTabState();
 }
-
 class _EmiHistoryTabState extends State<EmiHistoryTab> {
   @override
   Widget build(BuildContext context) {
@@ -3978,7 +3869,6 @@ class _EmiHistoryTabState extends State<EmiHistoryTab> {
         }
       }
     }
-
     return historyEntries.isEmpty
         ? const Center(
             child: Text('No completed EMI history found.',
@@ -4088,6 +3978,7 @@ class _EmiHistoryTabState extends State<EmiHistoryTab> {
                           label: const Text('Delete from History',
                               style: TextStyle(fontSize: 11)),
                           onPressed: () async {
+                            if (!await ActivationHelper.ensureCanModify(context)) return;
                             final confirmed = await _confirmDeleteDialog(
                               context,
                               title: 'Delete EMI History',
@@ -4112,25 +4003,20 @@ class _EmiHistoryTabState extends State<EmiHistoryTab> {
           );
   }
 }
-
 class SimpleLoanHistoryTab extends StatefulWidget {
   final String loanType;
   final Color color;
-
   const SimpleLoanHistoryTab(
       {super.key, required this.loanType, required this.color});
-
   @override
   State<SimpleLoanHistoryTab> createState() => _SimpleLoanHistoryTabState();
 }
-
 class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
   @override
   Widget build(BuildContext context) {
     final historyRecords = globalLoanRecords
         .where((r) => r.loanType == widget.loanType && r.isClosed)
         .toList();
-
     return historyRecords.isEmpty
         ? Center(
             child: Text(
@@ -4149,7 +4035,6 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
               final String rateText = rec.ratePer100PerMonth > 0
                   ? '₹${rec.ratePer100PerMonth}/100/m'
                   : '';
-
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 elevation: 3,
@@ -4211,6 +4096,7 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
                                 label: const Text('Restore',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  if (!await ActivationHelper.ensureCanModify(context)) return;
                                   setState(() {
                                     rec.isClosed = false;
                                   });
@@ -4226,6 +4112,7 @@ class _SimpleLoanHistoryTabState extends State<SimpleLoanHistoryTab> {
                                 label: const Text('Delete',
                                     style: TextStyle(fontSize: 11)),
                                 onPressed: () async {
+                                  if (!await ActivationHelper.ensureCanModify(context)) return;
                                   final confirmed = await _confirmDeleteDialog(
                                     context,
                                     title: 'Delete History Record',

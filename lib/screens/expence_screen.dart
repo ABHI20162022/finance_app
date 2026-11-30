@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/finance_model.dart';
+import 'activation_screen.dart';
 
 Map<String, List<String>> globalNestedExpenseCategories = {};
 
@@ -35,14 +36,12 @@ List<PersonData> _decodePersonsJson(String jsonStr, {String idPrefix = ''}) {
 /// to reload Expense & shared Person/Category data from SharedPreferences.
 Future<void> loadExpenseScreenData() async {
   final prefs = await SharedPreferences.getInstance();
-
   final Map<String, PersonData> mergedByName = {};
   for (final existing in globalPersons) {
     if (existing.name.trim().isNotEmpty) {
       mergedByName[existing.name.trim().toLowerCase()] = existing;
     }
   }
-
   for (final key in [
     'saved_global_persons',
     'saved_income_persons',
@@ -74,11 +73,9 @@ Future<void> loadExpenseScreenData() async {
       } catch (_) {}
     }
   }
-
   if (mergedByName.isNotEmpty) {
     globalPersons = mergedByName.values.toList();
   }
-
   final categoriesStr = prefs.getString('saved_expense_categories');
   if (categoriesStr != null && categoriesStr.trim().isNotEmpty) {
     final List decodedCats = jsonDecode(categoriesStr);
@@ -92,7 +89,6 @@ Future<void> loadExpenseScreenData() async {
         .where((c) => c.name.trim().isNotEmpty)
         .toList();
   }
-
   final nestedStr = prefs.getString('saved_expense_nested_map');
   if (nestedStr != null && nestedStr.trim().isNotEmpty) {
     final Map<String, dynamic> decodedNested = jsonDecode(nestedStr);
@@ -187,7 +183,6 @@ void _removeChildFromPath(String parentPath, String childName) {
 /// Only Expense Categories & their nested/sub-categories (no Income categories).
 List<String> _collectAllCategoryOptions({String? ensureInclude}) {
   final Set<String> options = {};
-
   void walk(String currentPath) {
     if (currentPath.trim().isNotEmpty) {
       options.add(currentPath.trim());
@@ -196,7 +191,6 @@ List<String> _collectAllCategoryOptions({String? ensureInclude}) {
       walk("$currentPath - $child");
     }
   }
-
   for (var cat in globalExpenseCategories) {
     walk(cat.name);
   }
@@ -343,7 +337,6 @@ bool _isFinanceCreditCardEntry(FinanceItem entry) {
 
 class ExpenceScreen extends StatefulWidget {
   const ExpenceScreen({super.key});
-
   @override
   State<ExpenceScreen> createState() => _ExpenceScreenState();
 }
@@ -353,7 +346,6 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
   final TextEditingController toDateController = TextEditingController();
   final TextEditingController personSearchController = TextEditingController();
   final TextEditingController categorySearchController = TextEditingController();
-
   String? selectedFilterPerson;
   String? selectedFilterCategory;
   String? selectedFilterPaidBy;
@@ -402,6 +394,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
+              if (!await ActivationHelper.ensureCanModify(context)) return;
               final trimmed = controller.text.trim();
               if (trimmed.isNotEmpty) {
                 setState(() {
@@ -424,7 +417,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                   }
                 });
                 await _saveFinancePrefs();
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: const Text('Save'),
@@ -456,6 +449,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
+              if (!await ActivationHelper.ensureCanModify(context)) return;
               String name = controller.text.trim();
               if (name.isNotEmpty) {
                 setState(() {
@@ -470,7 +464,7 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                   }
                 });
                 await _saveFinancePrefs();
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: const Text('Save'),
@@ -489,12 +483,10 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
     double totalNegativeBalance = 0;
     List allStatementEntries = [];
     List allPaidByEntries = [];
-
     for (var person in globalPersons) {
       double pIncAll = 0;
       double pExpAll = 0;
       double pTransAll = 0;
-
       for (var entry in person.entries) {
         if (_isFinanceTransferEntry(entry)) {
           pTransAll += entry.amount;
@@ -509,13 +501,11 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
             }
           }
         }
-
         if (_isFinanceExpenseEntry(entry)) {
           lifetimeExpenses += entry.amount.abs();
         } else if (_isFinanceIncomeEntry(entry)) {
           lifetimeIncome += entry.amount;
         }
-
         if (_isFinanceDateInRange(
             entry.date, fromDateController.text, toDateController.text)) {
           if (_isFinanceExpenseEntry(entry)) {
@@ -551,27 +541,22 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           }
         }
       }
-
       double pNet = (pIncAll - pExpAll) + pTransAll;
       if (pNet < -0.0001) {
         totalNegativeBalance += pNet.abs();
       }
     }
-
     double netBalance = lifetimeIncome - lifetimeExpenses;
     double appDeficitBalance = totalNegativeBalance;
-
     String pSearch = personSearchController.text.trim().toLowerCase();
     List<PersonData> filteredPersonsList = combinedPersons.where((p) {
       return pSearch.isEmpty || p.name.toLowerCase().contains(pSearch);
     }).toList();
-
     String cSearch = categorySearchController.text.trim().toLowerCase();
     List<ExpenseCategoryData> filteredCategoriesList =
         globalExpenseCategories.where((c) {
       return cSearch.isEmpty || c.name.toLowerCase().contains(cSearch);
     }).toList();
-
     List filteredStatement = allStatementEntries.where((item) {
       FinanceItem e = item['entry'];
       bool matchesPerson = selectedFilterPerson == null ||
@@ -582,10 +567,8 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           e.category.startsWith(selectedFilterCategory!);
       return matchesPerson && matchesCategory;
     }).toList();
-
     double statementTotalAmount = filteredStatement.fold(
         0.0, (sum, item) => sum + (item['amount'] as double));
-
     List filteredPaidByStatement = allPaidByEntries.where((item) {
       FinanceItem e = item['entry'];
       String paidByPerson = item['paidBy'].toString();
@@ -597,7 +580,6 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
           e.category.startsWith(selectedFilterPaidByCategory!);
       return matchesPaidBy && matchesCategory;
     }).toList();
-
     double totalPaidAmount = filteredPaidByStatement.fold(
         0.0, (sum, item) => sum + (item['amount'] as double));
 
@@ -844,6 +826,9 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                                         color: Colors.blue))),
                                             InkWell(
                                               onTap: () async {
+                                                if (!await ActivationHelper
+                                                    .ensureCanModify(
+                                                        context)) return;
                                                 final ok =
                                                     await _confirmDeleteDialog(
                                                         context,
@@ -979,6 +964,9 @@ class _ExpenceScreenState extends State<ExpenceScreen> {
                                                         color: Colors.blue))),
                                             InkWell(
                                               onTap: () async {
+                                                if (!await ActivationHelper
+                                                    .ensureCanModify(
+                                                        context)) return;
                                                 final ok =
                                                     await _confirmDeleteDialog(
                                                         context,
@@ -1502,7 +1490,6 @@ class ExpenseCategoryDetailScreen extends StatefulWidget {
   final String categoryPath;
   final String? fromDateStr;
   final String? toDateStr;
-
   const ExpenseCategoryDetailScreen({
     super.key,
     required this.categoryData,
@@ -1510,7 +1497,6 @@ class ExpenseCategoryDetailScreen extends StatefulWidget {
     this.fromDateStr,
     this.toDateStr,
   });
-
   @override
   State<ExpenseCategoryDetailScreen> createState() =>
       _ExpenseCategoryDetailScreenState();
@@ -1539,13 +1525,14 @@ class _ExpenseCategoryDetailScreenState
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
+              if (!await ActivationHelper.ensureCanModify(context)) return;
               final name = controller.text.trim();
               if (name.isNotEmpty) {
                 setState(() {
                   _addChildToPath(widget.categoryPath, name);
                 });
                 await _saveFinancePrefs();
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: const Text('Add'),
@@ -1576,6 +1563,7 @@ class _ExpenseCategoryDetailScreenState
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
+              if (!await ActivationHelper.ensureCanModify(context)) return;
               final newName = controller.text.trim();
               if (newName.isNotEmpty && newName != oldSubName) {
                 final oldFull = "${widget.categoryPath} - $oldSubName";
@@ -1596,7 +1584,7 @@ class _ExpenseCategoryDetailScreenState
                   }
                 });
                 await _saveFinancePrefs();
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: const Text('Save'),
@@ -1612,7 +1600,6 @@ class _ExpenseCategoryDetailScreenState
         (availablePersons.isNotEmpty ? availablePersons.first.name : '');
     String selectedCategory =
         existingItem?.category ?? (defaultCategory ?? widget.categoryPath);
-
     String selectedWhoPaid =
         availablePersons.isNotEmpty ? availablePersons.first.name : '';
     if (existingItem != null && existingItem.description.contains("Paid by ")) {
@@ -1780,6 +1767,7 @@ class _ExpenseCategoryDetailScreenState
                       backgroundColor: Colors.red.shade700,
                       foregroundColor: Colors.white),
                   onPressed: () async {
+                    if (!await ActivationHelper.ensureCanModify(context)) return;
                     if (amountController.text.trim().isNotEmpty &&
                         selectedWhoPaid.isNotEmpty &&
                         selectedExpensePerson.isNotEmpty &&
@@ -1824,7 +1812,7 @@ class _ExpenseCategoryDetailScreenState
                         );
                       });
                       await _saveFinancePrefs();
-                      Navigator.pop(context);
+                      if (context.mounted) Navigator.pop(context);
                       setState(() {});
                     }
                   },
@@ -1854,13 +1842,11 @@ class _ExpenseCategoryDetailScreenState
         }
       }
     }
-
     Map<String, List<FinanceItem>> personsMap = {};
     for (var entry in levelEntries) {
       String personName = entry.person.isEmpty ? 'General' : entry.person;
       personsMap.putIfAbsent(personName, () => []).add(entry);
     }
-
     double levelTotal =
         levelEntries.fold(0.0, (sum, item) => sum + item.amount.abs());
 
@@ -1973,6 +1959,8 @@ class _ExpenseCategoryDetailScreenState
                         ),
                         InkWell(
                           onTap: () async {
+                            if (!await ActivationHelper.ensureCanModify(context))
+                              return;
                             final ok = await _confirmDeleteDialog(
                                 context,
                                 'Confirm Delete',
@@ -2078,14 +2066,12 @@ class CategoryPersonEntriesScreen extends StatefulWidget {
   final String personName;
   final String? fromDateStr;
   final String? toDateStr;
-
   const CategoryPersonEntriesScreen(
       {super.key,
       required this.categoryName,
       required this.personName,
       this.fromDateStr,
       this.toDateStr});
-
   @override
   State<CategoryPersonEntriesScreen> createState() =>
       _CategoryPersonEntriesScreenState();
@@ -2258,6 +2244,7 @@ class _CategoryPersonEntriesScreenState
                       backgroundColor: Colors.red.shade700,
                       foregroundColor: Colors.white),
                   onPressed: () async {
+                    if (!await ActivationHelper.ensureCanModify(context)) return;
                     if (amountController.text.trim().isNotEmpty) {
                       double amt =
                           double.tryParse(amountController.text.trim()) ?? 0.0;
@@ -2295,7 +2282,7 @@ class _CategoryPersonEntriesScreenState
                         );
                       });
                       await _saveFinancePrefs();
-                      Navigator.pop(context);
+                      if (context.mounted) Navigator.pop(context);
                       setState(() {});
                     }
                   },
@@ -2396,6 +2383,8 @@ class _CategoryPersonEntriesScreenState
                                             color: Colors.blue, size: 16))),
                                 InkWell(
                                   onTap: () async {
+                                    if (!await ActivationHelper.ensureCanModify(
+                                        context)) return;
                                     final confirmed =
                                         await _confirmDeleteEntry(
                                             context, entry);
@@ -2432,10 +2421,8 @@ class ExpensePersonDetailScreen extends StatefulWidget {
   final PersonData person;
   final String? fromDateStr;
   final String? toDateStr;
-
   const ExpensePersonDetailScreen(
       {super.key, required this.person, this.fromDateStr, this.toDateStr});
-
   @override
   State<ExpensePersonDetailScreen> createState() =>
       _ExpensePersonDetailScreenState();
@@ -2461,6 +2448,7 @@ class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
                 backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white),
             onPressed: () async {
+              if (!await ActivationHelper.ensureCanModify(context)) return;
               if (controller.text.trim().isNotEmpty) {
                 setState(() {
                   if (!globalPersons.contains(widget.person)) {
@@ -2469,7 +2457,7 @@ class _ExpensePersonDetailScreenState extends State<ExpensePersonDetailScreen> {
                   widget.person.bankAccounts.add(controller.text.trim());
                 });
                 await _saveFinancePrefs();
-                Navigator.pop(context);
+                if (context.mounted) Navigator.pop(context);
               }
             },
             child: const Text('Save'),
