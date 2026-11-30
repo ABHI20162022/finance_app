@@ -1,21 +1,25 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../main.dart';
 
 /// Set to true while testing/developing on laptop to bypass activation & expiry checks.
 /// Set back to false before building release APKs for users.
 const bool kBypassActivationForDev = false;
 
-/// Replace '9999999999' with YOUR actual 10-digit Admin mobile number.
+/// Admin mobile number.
 const String kAdminMobileNumber = '8985498085';
 
-/// Replace with a private secret code only YOU know to unlock Admin access & Admin Panel.
+/// Private secret code to unlock Admin access & Admin Panel.
 const String kAdminSecretCode = 'KOTI_1986=@';
 
 /// Key-Value sync base URL (requires Internet while requesting, approving, or syncing activation).
 const String kActivationSyncBaseUrl = 'https://keyvalue.immanuel.co/api/KeyVal';
+
 const String _kStorePrefix = 'abhi_act_v2_';
 const String _kPendingIndexKey = '${_kStorePrefix}pending_users';
 
@@ -26,26 +30,39 @@ const List<String> kDefaultSecurityQuestions = [
   'What is your favorite food item?',
 ];
 
-class _SimpleWebSafeHttp {
+class _SimpleHttp {
   static Future<String?> getRaw(String url) async {
+    HttpClient? client;
     try {
-      final uri = Uri.parse(url);
-      final bundle = NetworkAssetBundle(uri);
-      final byteData = await bundle.load('');
-      return utf8.decode(byteData.buffer.asUint8List());
+      client = HttpClient();
+      client.connectionTimeout = const Duration(seconds: 10);
+      final request = await client.getUrl(Uri.parse(url));
+      final response = await request.close().timeout(const Duration(seconds: 12));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      return await response.transform(utf8.decoder).join();
     } catch (_) {
       return null;
+    } finally {
+      client?.close(force: true);
     }
   }
 
   static Future<bool> postRaw(String url) async {
+    HttpClient? client;
     try {
-      final uri = Uri.parse(url);
-      final bundle = NetworkAssetBundle(uri);
-      await bundle.load('');
-      return true;
+      client = HttpClient();
+      client.connectionTimeout = const Duration(seconds: 10);
+      final request = await client.postUrl(Uri.parse(url));
+      request.contentLength = 0;
+      final response = await request.close().timeout(const Duration(seconds: 12));
+      await response.drain<void>();
+      return response.statusCode >= 200 && response.statusCode < 300;
     } catch (_) {
       return false;
+    } finally {
+      client?.close(force: true);
     }
   }
 }
@@ -136,7 +153,15 @@ class ActivationHelper {
   }
 
   static Future<bool> hasInternetConnection() async {
-    final res = await _SimpleWebSafeHttp.getRaw(
+    try {
+      final lookup = await InternetAddress.lookup('keyvalue.immanuel.co')
+          .timeout(const Duration(seconds: 6));
+      if (lookup.isNotEmpty && lookup.first.rawAddress.isNotEmpty) {
+        return true;
+      }
+    } catch (_) {}
+
+    final res = await _SimpleHttp.getRaw(
       '$kActivationSyncBaseUrl/getVal/${_kStorePrefix}ping',
     );
     return res != null;
@@ -206,7 +231,6 @@ class ActivationHelper {
     if (kBypassActivationForDev || await isAdminUser()) return;
     final phone = await getSavedPhone();
     final expiryDisplay = await getSavedExpiryDisplay();
-
     if (!context.mounted) return;
     await showDialog(
       context: context,
@@ -264,13 +288,13 @@ class ActivationHelper {
 
   static Future<bool> _writeRemoteValue(String key, String value) async {
     final encoded = Uri.encodeComponent(value);
-    return _SimpleWebSafeHttp.postRaw(
+    return _SimpleHttp.postRaw(
       '$kActivationSyncBaseUrl/updateVal/$key/$encoded',
     );
   }
 
   static Future<String?> _readRemoteValue(String key) async {
-    final raw = await _SimpleWebSafeHttp.getRaw('$kActivationSyncBaseUrl/getVal/$key');
+    final raw = await _SimpleHttp.getRaw('$kActivationSyncBaseUrl/getVal/$key');
     if (raw == null) return null;
     final body = raw.trim();
     if (body.isEmpty || body == 'null' || body == 'Key not found') return null;
@@ -336,7 +360,6 @@ class ActivationHelper {
       }
       return false;
     }
-
     if (!await hasInternetConnection()) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -347,7 +370,6 @@ class ActivationHelper {
       }
       return false;
     }
-
     final record = jsonEncode({
       'phone': cleanPhone,
       'status': 'PENDING',
@@ -355,7 +377,6 @@ class ActivationHelper {
       'expiry': '',
       'updatedAt': DateTime.now().toIso8601String(),
     });
-
     final ok = await _writeRemoteValue('${_kStorePrefix}user_$cleanPhone', record);
     if (!ok) {
       if (context.mounted) {
@@ -365,12 +386,9 @@ class ActivationHelper {
       }
       return false;
     }
-
     await _addPhoneToPendingList(cleanPhone);
-
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUserPhone, cleanPhone);
-
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -399,7 +417,6 @@ class ActivationHelper {
       }
       return false;
     }
-
     if (!await hasInternetConnection()) {
       if (showMessages && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -410,7 +427,6 @@ class ActivationHelper {
       }
       return false;
     }
-
     final raw = await _readRemoteValue('${_kStorePrefix}user_$cleanPhone');
     if (raw == null || raw.isEmpty) {
       if (showMessages && context.mounted) {
@@ -420,12 +436,10 @@ class ActivationHelper {
       }
       return false;
     }
-
     try {
       final Map<String, dynamic> data = jsonDecode(raw);
       final String status = (data['status'] ?? '').toString().toUpperCase();
       final String expiryStr = cleanDigits((data['expiry'] ?? '').toString());
-
       if (status != 'APPROVED' || expiryStr.length != 8) {
         if (showMessages && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -434,7 +448,6 @@ class ActivationHelper {
         }
         return false;
       }
-
       final expiryDt = parseExpiryDate(expiryStr);
       if (expiryDt == null || DateTime.now().isAfter(expiryDt)) {
         if (showMessages && context.mounted) {
@@ -446,13 +459,11 @@ class ActivationHelper {
         }
         return false;
       }
-
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyUserPhone, cleanPhone);
       await prefs.setString(_keyExpiryDateStr, expiryStr);
       await prefs.setBool(_keyIsAdmin, false);
       await prefs.setBool(_keyIsActivated, true);
-
       if (showMessages && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -476,7 +487,6 @@ class ActivationHelper {
   static Future<bool> promptAdminSecretCode(BuildContext context) async {
     final codeCtrl = TextEditingController();
     bool unlocked = false;
-
     if (!context.mounted) return false;
     await showDialog(
       context: context,
@@ -535,7 +545,7 @@ class ActivationHelper {
         );
       },
     );
-
+    codeCtrl.dispose();
     return unlocked;
   }
 
@@ -552,18 +562,15 @@ class ActivationHelper {
       }
       return;
     }
-
     if (requireSecretCode) {
       final ok = await promptAdminSecretCode(context);
       if (!ok || !context.mounted) return;
     }
-
     final phoneCtrl = TextEditingController(text: initialPhone);
     final expiryCtrl = TextEditingController();
     List<String> pendingPhones = [];
     bool loadingPending = true;
     bool saving = false;
-
     await showDialog(
       context: context,
       builder: (dialogContext) {
@@ -582,7 +589,6 @@ class ActivationHelper {
                 }
               });
             }
-
             return AlertDialog(
               title: const Text('Admin: Approve & Set Expiry'),
               content: SingleChildScrollView(
@@ -652,7 +658,6 @@ class ActivationHelper {
                       : () async {
                           final p = cleanDigits(phoneCtrl.text.trim());
                           final exp = cleanDigits(expiryCtrl.text.trim());
-
                           if (p.length != 10) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('Enter valid 10-digit mobile number')),
@@ -672,7 +677,6 @@ class ActivationHelper {
                             );
                             return;
                           }
-
                           if (!await hasInternetConnection()) {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -683,7 +687,6 @@ class ActivationHelper {
                             }
                             return;
                           }
-
                           setDialogState(() => saving = true);
                           final payload = jsonEncode({
                             'phone': p,
@@ -691,7 +694,6 @@ class ActivationHelper {
                             'expiry': exp,
                             'approvedAt': DateTime.now().toIso8601String(),
                           });
-
                           final ok = await _writeRemoteValue('${_kStorePrefix}user_$p', payload);
                           if (!ok) {
                             setDialogState(() => saving = false);
@@ -702,9 +704,7 @@ class ActivationHelper {
                             }
                             return;
                           }
-
                           await _removePhoneFromPendingList(p);
-
                           if (dialogContext.mounted) Navigator.pop(dialogContext);
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -730,6 +730,8 @@ class ActivationHelper {
         );
       },
     );
+    phoneCtrl.dispose();
+    expiryCtrl.dispose();
   }
 
   static Future<bool> showForgotPinDialog(
@@ -742,13 +744,10 @@ class ActivationHelper {
     final answerCtrl = TextEditingController();
     final newPinCtrl = TextEditingController();
     final confirmPinCtrl = TextEditingController();
-
     final String activeQuestion =
         savedQuestion.isNotEmpty ? savedQuestion : kDefaultSecurityQuestions.first;
     bool resetDone = false;
-
     if (!context.mounted) return false;
-
     await showDialog(
       context: context,
       barrierDismissible: false,
@@ -850,7 +849,6 @@ class ActivationHelper {
                 final givenAnswer = normalizeAnswer(answerCtrl.text);
                 final newPin = cleanDigits(newPinCtrl.text.trim());
                 final confirmPin = cleanDigits(confirmPinCtrl.text.trim());
-
                 if (p.length != 10) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Enter valid 10-digit mobile number!')),
@@ -887,7 +885,6 @@ class ActivationHelper {
                   );
                   return;
                 }
-
                 if (savedAnswer.isEmpty) {
                   await saveSecurityQuestionAndAnswer(activeQuestion, givenAnswer);
                 }
@@ -906,7 +903,10 @@ class ActivationHelper {
         );
       },
     );
-
+    phoneCtrl.dispose();
+    answerCtrl.dispose();
+    newPinCtrl.dispose();
+    confirmPinCtrl.dispose();
     return resetDone;
   }
 }
@@ -914,7 +914,6 @@ class ActivationHelper {
 /// Security Login Screen shown on mobile before accessing dashboard/activation.
 class SecurityLoginScreen extends StatefulWidget {
   final VoidCallback? onLoginSuccess;
-
   const SecurityLoginScreen({
     super.key,
     this.onLoginSuccess,
@@ -929,7 +928,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
   final TextEditingController _pinCtrl = TextEditingController();
   final TextEditingController _confirmPinCtrl = TextEditingController();
   final TextEditingController _answerCtrl = TextEditingController();
-
   String _selectedQuestion = kDefaultSecurityQuestions.first;
   String _savedPin = '';
   String _savedPhone = '';
@@ -947,7 +945,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     final pin = await ActivationHelper.getSavedSecurityPin();
     final question = await ActivationHelper.getSavedSecurityQuestion();
     final phone = await ActivationHelper.getSavedPhone();
-
     if (!mounted) return;
     setState(() {
       _savedPin = pin;
@@ -964,18 +961,26 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
 
   bool get _isFirstTimeSetup => _savedPin.length != 6;
 
-  Future<void> _goAfterLogin() async {
+  Future<void> _goAfterLogin(String enteredPhone, {bool adminVerified = false}) async {
     if (widget.onLoginSuccess != null) {
       widget.onLoginSuccess!();
       return;
     }
-
-    // If user ever activated (even if now expired), open dashboard so old data is visible.
-    // New entries will be gated by ActivationHelper.ensureCanModify(context).
-    final everActivated = await ActivationHelper.hasEverActivated();
-
     if (!mounted) return;
-    if (everActivated) {
+
+    if (ActivationHelper.isAdminPhone(enteredPhone) && adminVerified) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MainDashboardScreen()),
+        (route) => false,
+      );
+      return;
+    }
+
+    final activated = await ActivationHelper.isActivated();
+    final expired = await ActivationHelper.isAppExpired();
+    if (!mounted) return;
+
+    if (activated && !expired) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainDashboardScreen()),
         (route) => false,
@@ -990,7 +995,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
 
   Future<void> _handleSubmit() async {
     setState(() => _errorText = null);
-
     final phone = ActivationHelper.cleanDigits(_phoneCtrl.text);
     final pin = ActivationHelper.cleanDigits(_pinCtrl.text);
 
@@ -998,7 +1002,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
       setState(() => _errorText = 'Enter a valid 10-digit mobile number.');
       return;
     }
-
     if (pin.length != 6) {
       setState(() => _errorText = 'Enter a valid 6-digit numeric PIN.');
       return;
@@ -1007,7 +1010,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     if (_isFirstTimeSetup) {
       final confirmPin = ActivationHelper.cleanDigits(_confirmPinCtrl.text);
       final answer = _answerCtrl.text.trim();
-
       if (pin != confirmPin) {
         setState(() => _errorText = 'PIN and Confirm PIN do not match.');
         return;
@@ -1016,36 +1018,38 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         setState(() => _errorText = 'Please answer the security question.');
         return;
       }
-
       await ActivationHelper.saveUserPhone(phone);
-      if (ActivationHelper.isAdminPhone(phone)) {
-        await ActivationHelper.activateAdminLocally(phone);
-      }
       await ActivationHelper.saveSecurityPin(pin);
       await ActivationHelper.saveSecurityQuestionAndAnswer(
         _selectedQuestion,
         answer,
       );
-
       if (!mounted) return;
       setState(() {
         _savedPin = pin;
         _savedPhone = phone;
       });
-      await _goAfterLogin();
-      return;
+    } else {
+      if (pin != _savedPin) {
+        setState(() => _errorText = 'Incorrect 6-digit PIN.');
+        return;
+      }
+      await ActivationHelper.saveUserPhone(phone);
     }
 
-    if (pin != _savedPin) {
-      setState(() => _errorText = 'Incorrect 6-digit PIN.');
-      return;
-    }
-
-    await ActivationHelper.saveUserPhone(phone);
     if (ActivationHelper.isAdminPhone(phone)) {
+      final secretOk = await ActivationHelper.promptAdminSecretCode(context);
+      if (!mounted) return;
+      if (!secretOk) {
+        setState(() => _errorText = 'Admin Secret Code required to login as Admin.');
+        return;
+      }
       await ActivationHelper.activateAdminLocally(phone);
+      await _goAfterLogin(phone, adminVerified: true);
+      return;
     }
-    await _goAfterLogin();
+
+    await _goAfterLogin(phone, adminVerified: false);
   }
 
   Future<void> _handleForgotPin() async {
@@ -1097,7 +1101,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-
     return Scaffold(
       appBar: AppBar(
         title: Text(_isFirstTimeSetup ? 'Setup Security PIN' : 'Login'),
@@ -1347,7 +1350,6 @@ class _ActivationScreenState extends State<ActivationScreen> {
     );
     if (!mounted) return;
     setState(() => _checking = false);
-
     if (approved) {
       _openDashboard();
     } else {

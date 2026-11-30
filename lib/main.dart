@@ -17,9 +17,10 @@ const String adminPhoneNumber = "8985498085";
 const String _pinStorageKey = "user_login_pin_6digit";
 const String _secQ1StorageKey = "user_security_q1_ans";
 const String _secQ2StorageKey = "user_security_q2_ans";
-
-const String _securityQuestion1 = "Security Question 1: What is your favorite place?";
-const String _securityQuestion2 = "Security Question 2: What is your first school / pet name?";
+const String _securityQuestion1 =
+    "Security Question 1: What is your favorite place?";
+const String _securityQuestion2 =
+    "Security Question 2: What is your first school / pet name?";
 
 String? startupErrorMessage;
 
@@ -30,13 +31,11 @@ bool get _isMobileDevice {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
   try {
     await loadFinanceDataFromPrefs();
   } catch (e) {
     startupErrorMessage = "Finance load error: $e";
   }
-
   try {
     await loadAllAssetsLoansData();
   } catch (e) {
@@ -44,7 +43,6 @@ void main() async {
         ? "Assets/Loans load error: $e"
         : "$startupErrorMessage\nAssets/Loans load error: $e";
   }
-
   bool isAllowed = false;
   try {
     isAllowed = await checkAppAccessPermission();
@@ -53,35 +51,27 @@ void main() async {
         ? "Permission check error: $e"
         : "$startupErrorMessage\nPermission check error: $e";
   }
-
   runApp(FinanceApp(isAllowed: isAllowed));
 }
 
 Future<bool> checkAppAccessPermission() async {
-  // Laptop / Desktop / Web లో రన్ చేస్తే login / activation అడగకుండా నేరుగా allow చేస్తుంది
   if (!_isMobileDevice) {
     return true;
   }
-
   final prefs = await SharedPreferences.getInstance();
-
   String? savedPhone = prefs.getString('user_phone');
   if (savedPhone == adminPhoneNumber) {
     return true;
   }
-
   bool isActivated = prefs.getBool('is_activated') ?? false;
   if (!isActivated) return false;
-
   String? expiryStr = prefs.getString('app_expiry_date');
   if (expiryStr == null) return false;
-
   try {
     int day = int.parse(expiryStr.substring(0, 2));
     int month = int.parse(expiryStr.substring(2, 4));
     int year = int.parse(expiryStr.substring(4, 8));
     DateTime expiryDate = DateTime(year, month, day, 23, 59, 59);
-
     DateTime now = DateTime.now();
     if (now.isBefore(expiryDate)) {
       return true;
@@ -97,10 +87,6 @@ class FinanceApp extends StatelessWidget {
   final bool isAllowed;
   const FinanceApp({super.key, required this.isAllowed});
 
-  Widget _resolvePostLoginHome() {
-    return isAllowed ? const MainDashboardScreen() : const ActivationScreen();
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -110,10 +96,7 @@ class FinanceApp extends StatelessWidget {
         primarySwatch: Colors.green,
         useMaterial3: true,
       ),
-      // Mobile లో మాత్రమే ముందుగా Login form చూపిస్తుంది; Laptop లో నేరుగా home ఓపెన్ అవుతుంది
-      home: _isMobileDevice
-          ? MobilePinLoginScreen(nextScreen: _resolvePostLoginHome())
-          : _resolvePostLoginHome(),
+      home: const SecurityLoginScreen(),
     );
   }
 }
@@ -131,13 +114,11 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
   final TextEditingController _confirmPinController = TextEditingController();
   final TextEditingController _ans1Controller = TextEditingController();
   final TextEditingController _ans2Controller = TextEditingController();
-
   bool _isLoading = true;
   bool _hasExistingPin = false;
   bool _isRecoveringPin = false;
   bool _obscurePin = true;
   String? _errorText;
-
   String _savedAns1 = "";
   String _savedAns2 = "";
 
@@ -152,11 +133,12 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
     final savedPin = prefs.getString(_pinStorageKey);
     final ans1 = prefs.getString(_secQ1StorageKey) ?? "";
     final ans2 = prefs.getString(_secQ2StorageKey) ?? "";
-
     if (!mounted) return;
     setState(() {
-      _hasExistingPin =
-          savedPin != null && savedPin.length == 6 && ans1.isNotEmpty && ans2.isNotEmpty;
+      _hasExistingPin = savedPin != null &&
+          savedPin.length == 6 &&
+          ans1.isNotEmpty &&
+          ans2.isNotEmpty;
       _savedAns1 = ans1;
       _savedAns2 = ans2;
       _isLoading = false;
@@ -171,7 +153,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
     final confirmPin = _confirmPinController.text.trim();
     final ans1 = _normalize(_ans1Controller.text);
     final ans2 = _normalize(_ans2Controller.text);
-
     if (pin.length != 6 || int.tryParse(pin) == null) {
       setState(() => _errorText = 'Please enter a valid 6-digit numeric PIN.');
       return;
@@ -184,12 +165,10 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
       setState(() => _errorText = 'Please answer both security questions.');
       return;
     }
-
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_pinStorageKey, pin);
     await prefs.setString(_secQ1StorageKey, ans1);
     await prefs.setString(_secQ2StorageKey, ans2);
-
     if (!mounted) return;
     setState(() {
       _hasExistingPin = true;
@@ -207,10 +186,8 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
       setState(() => _errorText = 'Please enter a valid 6-digit numeric PIN.');
       return;
     }
-
     final prefs = await SharedPreferences.getInstance();
     final savedPin = prefs.getString(_pinStorageKey);
-
     if (pin == savedPin) {
       if (!mounted) return;
       _goToNextScreen();
@@ -235,13 +212,11 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
     final ans2 = _normalize(_ans2Controller.text);
     final newPin = _pinController.text.trim();
     final confirmPin = _confirmPinController.text.trim();
-
     if (ans1 != _savedAns1 || ans2 != _savedAns2) {
       setState(() =>
           _errorText = 'One or both security question answers are incorrect.');
       return;
     }
-
     if (newPin.length != 6 || int.tryParse(newPin) == null) {
       setState(() => _errorText = 'Enter a valid new 6-digit numeric PIN.');
       return;
@@ -250,15 +225,12 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
       setState(() => _errorText = 'New PIN and Confirm PIN do not match.');
       return;
     }
-
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_pinStorageKey, newPin);
-
     _pinController.clear();
     _confirmPinController.clear();
     _ans1Controller.clear();
     _ans2Controller.clear();
-
     if (!mounted) return;
     setState(() {
       _isRecoveringPin = false;
@@ -289,9 +261,7 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-
     final bool showSetupForm = !_hasExistingPin;
-
     return Scaffold(
       appBar: AppBar(
         title: Text(_isRecoveringPin
@@ -335,7 +305,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-
                   if (!_isRecoveringPin && !showSetupForm) ...[
                     TextField(
                       controller: _pinController,
@@ -363,7 +332,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       onSubmitted: (_) => _handleLogin(),
                     ),
                   ],
-
                   if (showSetupForm) ...[
                     TextField(
                       controller: _pinController,
@@ -424,7 +392,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       ),
                     ),
                   ],
-
                   if (_isRecoveringPin) ...[
                     TextField(
                       controller: _ans1Controller,
@@ -485,7 +452,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       ),
                     ),
                   ],
-
                   if (_errorText != null) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -500,7 +466,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       ),
                     ),
                   ],
-
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
@@ -524,7 +489,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       ),
                     ),
                   ),
-
                   if (!_isRecoveringPin && !showSetupForm) ...[
                     const SizedBox(height: 8),
                     TextButton(
@@ -532,7 +496,6 @@ class _MobilePinLoginScreenState extends State<MobilePinLoginScreen> {
                       child: const Text('Forgot PIN? Answer Security Questions'),
                     ),
                   ],
-
                   if (_isRecoveringPin) ...[
                     const SizedBox(height: 8),
                     TextButton(
@@ -794,3 +757,5 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
     );
   }
 }
+
+
