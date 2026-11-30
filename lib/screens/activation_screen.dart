@@ -74,9 +74,9 @@ class ActivationHelper {
   static const String _keyIsAdmin = 'is_admin_user';
   static const String _keyUserPhone = 'user_phone';
   static const String _keyExpiryDateStr = 'app_expiry_date'; // DDMMYYYY
-  static const String _keySecurityPin = 'security_login_pin_6';
-  static const String _keySecurityQuestion = 'security_question_text';
-  static const String _keySecurityAnswer = 'security_answer_normalized';
+  static const String _keySecurityPinPrefix = 'security_login_pin_6_';
+  static const String _keySecurityQuestionPrefix = 'security_question_text_';
+  static const String _keySecurityAnswerPrefix = 'security_answer_normalized_';
   static const String _keyAdminSecretVerifiedDate =
       'admin_secret_verified_date'; // YYYY-MM-DD
 
@@ -119,38 +119,60 @@ class ActivationHelper {
     await prefs.setBool(_keyIsActivated, true);
   }
 
+  static Future<void> clearAdminFlagForPhone(String phone) async {
+    final cleanPhone = cleanDigits(phone);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUserPhone, cleanPhone);
+    if (!isAdminPhone(cleanPhone)) {
+      await prefs.setBool(_keyIsAdmin, false);
+    }
+  }
+
   static Future<void> saveUserPhone(String phone) async {
     final cleanPhone = cleanDigits(phone);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUserPhone, cleanPhone);
+    if (!isAdminPhone(cleanPhone)) {
+      await prefs.setBool(_keyIsAdmin, false);
+    }
   }
 
-  static Future<String> getSavedSecurityPin() async {
+  static Future<String> getSavedSecurityPinForPhone(String phone) async {
+    final p = cleanDigits(phone);
+    if (p.length != 10) return '';
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keySecurityPin) ?? '';
+    return prefs.getString('$_keySecurityPinPrefix$p') ?? '';
   }
 
-  static Future<void> saveSecurityPin(String pin) async {
+  static Future<void> saveSecurityPinForPhone(String phone, String pin) async {
+    final p = cleanDigits(phone);
     final cleanPin = cleanDigits(pin);
+    if (p.length != 10) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keySecurityPin, cleanPin);
+    await prefs.setString('$_keySecurityPinPrefix$p', cleanPin);
   }
 
-  static Future<String> getSavedSecurityQuestion() async {
+  static Future<String> getSavedSecurityQuestionForPhone(String phone) async {
+    final p = cleanDigits(phone);
+    if (p.length != 10) return '';
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keySecurityQuestion) ?? '';
+    return prefs.getString('$_keySecurityQuestionPrefix$p') ?? '';
   }
 
-  static Future<String> getSavedSecurityAnswer() async {
+  static Future<String> getSavedSecurityAnswerForPhone(String phone) async {
+    final p = cleanDigits(phone);
+    if (p.length != 10) return '';
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keySecurityAnswer) ?? '';
+    return prefs.getString('$_keySecurityAnswerPrefix$p') ?? '';
   }
 
-  static Future<void> saveSecurityQuestionAndAnswer(
-      String question, String answer) async {
+  static Future<void> saveSecurityQuestionAndAnswerForPhone(
+      String phone, String question, String answer) async {
+    final p = cleanDigits(phone);
+    if (p.length != 10) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keySecurityQuestion, question.trim());
-    await prefs.setString(_keySecurityAnswer, normalizeAnswer(answer));
+    await prefs.setString('$_keySecurityQuestionPrefix$p', question.trim());
+    await prefs.setString('$_keySecurityAnswerPrefix$p', normalizeAnswer(answer));
   }
 
   static DateTime? parseExpiryDate(String? expiryDateStr) {
@@ -207,9 +229,7 @@ class ActivationHelper {
   static Future<bool> isAdminUser() async {
     final prefs = await SharedPreferences.getInstance();
     final phone = prefs.getString(_keyUserPhone) ?? '';
-    if (isAdminPhone(phone)) return true;
-    return (prefs.getBool(_keyIsAdmin) ?? false) &&
-        cleanDigits(kAdminMobileNumber).length == 10;
+    return isAdminPhone(phone) && (prefs.getBool(_keyIsAdmin) ?? false);
   }
 
   static Future<bool> hasEverActivated() async {
@@ -797,184 +817,214 @@ class ActivationHelper {
 
   static Future<bool> showForgotPinDialog(
     BuildContext context, {
-    String registeredPhone = '',
+    String targetPhone = '',
   }) async {
-    final phoneCtrl = TextEditingController(text: registeredPhone);
-    final savedQuestion = await getSavedSecurityQuestion();
-    final savedAnswer = await getSavedSecurityAnswer();
+    final phoneCtrl = TextEditingController(text: targetPhone);
     final answerCtrl = TextEditingController();
     final newPinCtrl = TextEditingController();
     final confirmPinCtrl = TextEditingController();
-    final String activeQuestion = savedQuestion.isNotEmpty
-        ? savedQuestion
-        : kDefaultSecurityQuestions.first;
+    String activeQuestion = kDefaultSecurityQuestions.first;
+    String savedAnswer = '';
+
+    final initialCleanPhone = cleanDigits(targetPhone);
+    if (initialCleanPhone.length == 10) {
+      final q = await getSavedSecurityQuestionForPhone(initialCleanPhone);
+      if (q.isNotEmpty) activeQuestion = q;
+      savedAnswer = await getSavedSecurityAnswerForPhone(initialCleanPhone);
+    }
+
     bool resetDone = false;
     if (!context.mounted) return false;
     await showDialog(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
-        return AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.lock_reset, color: Colors.green),
-              SizedBox(width: 8),
-              Text('Forgot 6-Digit PIN'),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Verify your registered mobile number and security question answer to reset PIN.',
-                  style: TextStyle(fontSize: 13, color: Colors.black54),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.lock_reset, color: Colors.green),
+                  SizedBox(width: 8),
+                  Text('Forgot 6-Digit PIN'),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Verify your mobile number and security question answer to reset PIN.',
+                      style: TextStyle(fontSize: 13, color: Colors.black54),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      maxLength: 10,
+                      decoration: const InputDecoration(
+                        labelText: 'Mobile Number (10 digits)',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                      onChanged: (val) async {
+                        final p = cleanDigits(val);
+                        if (p.length == 10) {
+                          final q = await getSavedSecurityQuestionForPhone(p);
+                          final a = await getSavedSecurityAnswerForPhone(p);
+                          if (dialogContext.mounted) {
+                            setDialogState(() {
+                              activeQuestion = q.isNotEmpty
+                                  ? q
+                                  : kDefaultSecurityQuestions.first;
+                              savedAnswer = a;
+                            });
+                          }
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Security Question:',
+                      style:
+                          TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Text(
+                        activeQuestion,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: answerCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Your Security Answer',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: newPinCtrl,
+                      keyboardType: TextInputType.number,
+                      obscureText: true,
+                      maxLength: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'New 6-Digit PIN',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: confirmPinCtrl,
+                      keyboardType: TextInputType.number,
+                      obscureText: true,
+                      maxLength: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'Confirm 6-Digit PIN',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  maxLength: 10,
-                  decoration: const InputDecoration(
-                    labelText: 'Registered Mobile Number',
-                    border: OutlineInputBorder(),
-                    counterText: '',
-                  ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
                 ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Security Question:',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Colors.grey.shade300),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green.shade700,
+                    foregroundColor: Colors.white,
                   ),
-                  child: Text(
-                    activeQuestion,
-                    style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w500),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: answerCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Your Security Answer',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: newPinCtrl,
-                  keyboardType: TextInputType.number,
-                  obscureText: true,
-                  maxLength: 6,
-                  decoration: const InputDecoration(
-                    labelText: 'New 6-Digit PIN',
-                    border: OutlineInputBorder(),
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: confirmPinCtrl,
-                  keyboardType: TextInputType.number,
-                  obscureText: true,
-                  maxLength: 6,
-                  decoration: const InputDecoration(
-                    labelText: 'Confirm 6-Digit PIN',
-                    border: OutlineInputBorder(),
-                    counterText: '',
-                  ),
+                  onPressed: () async {
+                    final p = cleanDigits(phoneCtrl.text.trim());
+                    final givenAnswer = normalizeAnswer(answerCtrl.text);
+                    final newPin = cleanDigits(newPinCtrl.text.trim());
+                    final confirmPin = cleanDigits(confirmPinCtrl.text.trim());
+                    if (p.length != 10) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content:
+                                Text('Enter valid 10-digit mobile number!')),
+                      );
+                      return;
+                    }
+                    final existingPin = await getSavedSecurityPinForPhone(p);
+                    if (existingPin.length != 6) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text(
+                                'No PIN setup found for this mobile number!')),
+                      );
+                      return;
+                    }
+                    if (givenAnswer.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content:
+                                Text('Enter your security question answer!')),
+                      );
+                      return;
+                    }
+                    final currentSavedAnswer =
+                        await getSavedSecurityAnswerForPhone(p);
+                    if (currentSavedAnswer.isNotEmpty &&
+                        givenAnswer != currentSavedAnswer) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text('Security answer is incorrect!')),
+                      );
+                      return;
+                    }
+                    if (newPin.length != 6) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text('New PIN must be exactly 6 digits!')),
+                      );
+                      return;
+                    }
+                    if (newPin != confirmPin) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text(
+                                'New PIN and Confirm PIN do not match!')),
+                      );
+                      return;
+                    }
+                    if (currentSavedAnswer.isEmpty) {
+                      await saveSecurityQuestionAndAnswerForPhone(
+                          p, activeQuestion, givenAnswer);
+                    }
+                    await saveSecurityPinForPhone(p, newPin);
+                    resetDone = true;
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text(
+                                '6-Digit PIN reset successfully! Login now.')),
+                      );
+                    }
+                  },
+                  child: const Text('Reset PIN'),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green.shade700,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                final p = cleanDigits(phoneCtrl.text.trim());
-                final givenAnswer = normalizeAnswer(answerCtrl.text);
-                final newPin = cleanDigits(newPinCtrl.text.trim());
-                final confirmPin = cleanDigits(confirmPinCtrl.text.trim());
-                if (p.length != 10) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('Enter valid 10-digit mobile number!')),
-                  );
-                  return;
-                }
-                if (registeredPhone.isNotEmpty &&
-                    p != cleanDigits(registeredPhone)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Mobile number does not match registered number!')),
-                  );
-                  return;
-                }
-                if (givenAnswer.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('Enter your security question answer!')),
-                  );
-                  return;
-                }
-                if (savedAnswer.isNotEmpty && givenAnswer != savedAnswer) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('Security answer is incorrect!')),
-                  );
-                  return;
-                }
-                if (newPin.length != 6) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text('New PIN must be exactly 6 digits!')),
-                  );
-                  return;
-                }
-                if (newPin != confirmPin) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content:
-                            Text('New PIN and Confirm PIN do not match!')),
-                  );
-                  return;
-                }
-                if (savedAnswer.isEmpty) {
-                  await saveSecurityQuestionAndAnswer(
-                      activeQuestion, givenAnswer);
-                }
-                await saveSecurityPin(newPin);
-                resetDone = true;
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content:
-                            Text('6-Digit PIN reset successfully! Login now.')),
-                  );
-                }
-              },
-              child: const Text('Reset PIN'),
-            ),
-          ],
+            );
+          },
         );
       },
     );
@@ -1003,8 +1053,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
   final TextEditingController _confirmPinCtrl = TextEditingController();
   final TextEditingController _answerCtrl = TextEditingController();
   String _selectedQuestion = kDefaultSecurityQuestions.first;
-  String _savedPin = '';
-  String _savedPhone = '';
+  String _savedPinForCurrentPhone = '';
   bool _loading = true;
   bool _obscurePin = true;
   String? _errorText;
@@ -1016,16 +1065,20 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
   }
 
   Future<void> _loadInitialState() async {
-    final pin = await ActivationHelper.getSavedSecurityPin();
-    final question = await ActivationHelper.getSavedSecurityQuestion();
     final phone = await ActivationHelper.getSavedPhone();
+    String pin = '';
+    String question = '';
+    if (phone.length == 10) {
+      pin = await ActivationHelper.getSavedSecurityPinForPhone(phone);
+      question =
+          await ActivationHelper.getSavedSecurityQuestionForPhone(phone);
+    }
     if (!mounted) return;
     setState(() {
-      _savedPin = pin;
-      _savedPhone = phone;
       if (phone.isNotEmpty) {
         _phoneCtrl.text = phone;
       }
+      _savedPinForCurrentPhone = pin;
       if (question.isNotEmpty && kDefaultSecurityQuestions.contains(question)) {
         _selectedQuestion = question;
       }
@@ -1033,7 +1086,31 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     });
   }
 
-  bool get _isFirstTimeSetup => _savedPin.length != 6;
+  Future<void> _onPhoneChanged(String value) async {
+    final p = ActivationHelper.cleanDigits(value);
+    if (p.length == 10) {
+      final pin = await ActivationHelper.getSavedSecurityPinForPhone(p);
+      final q = await ActivationHelper.getSavedSecurityQuestionForPhone(p);
+      if (!mounted) return;
+      setState(() {
+        _savedPinForCurrentPhone = pin;
+        if (q.isNotEmpty && kDefaultSecurityQuestions.contains(q)) {
+          _selectedQuestion = q;
+        }
+        _errorText = null;
+      });
+    } else if (_savedPinForCurrentPhone.isNotEmpty) {
+      setState(() {
+        _savedPinForCurrentPhone = '';
+        _errorText = null;
+      });
+    }
+  }
+
+  bool get _isFirstTimeSetupForPhone {
+    final p = ActivationHelper.cleanDigits(_phoneCtrl.text);
+    return p.length == 10 && _savedPinForCurrentPhone.length != 6;
+  }
 
   Future<void> _goAfterLogin(String enteredPhone,
       {bool adminVerified = false}) async {
@@ -1082,7 +1159,10 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
       return;
     }
 
-    if (_isFirstTimeSetup) {
+    final existingPin =
+        await ActivationHelper.getSavedSecurityPinForPhone(phone);
+
+    if (existingPin.length != 6) {
       final confirmPin = ActivationHelper.cleanDigits(_confirmPinCtrl.text);
       final answer = _answerCtrl.text.trim();
       if (pin != confirmPin) {
@@ -1094,19 +1174,22 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         return;
       }
       await ActivationHelper.saveUserPhone(phone);
-      await ActivationHelper.saveSecurityPin(pin);
-      await ActivationHelper.saveSecurityQuestionAndAnswer(
+      await ActivationHelper.saveSecurityPinForPhone(phone, pin);
+      await ActivationHelper.saveSecurityQuestionAndAnswerForPhone(
+        phone,
         _selectedQuestion,
         answer,
       );
       if (!mounted) return;
       setState(() {
-        _savedPin = pin;
-        _savedPhone = phone;
+        _savedPinForCurrentPhone = pin;
       });
     } else {
-      if (pin != _savedPin) {
-        setState(() => _errorText = 'Incorrect 6-digit PIN.');
+      if (pin != existingPin) {
+        if (!ActivationHelper.isAdminPhone(phone)) {
+          await ActivationHelper.clearAdminFlagForPhone(phone);
+        }
+        setState(() => _errorText = 'Incorrect 6-digit PIN for this number.');
         return;
       }
       await ActivationHelper.saveUserPhone(phone);
@@ -1128,20 +1211,22 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
       return;
     }
 
+    await ActivationHelper.clearAdminFlagForPhone(phone);
     await _goAfterLogin(phone, adminVerified: false);
   }
 
   Future<void> _handleForgotPin() async {
     final reset = await ActivationHelper.showForgotPinDialog(
       context,
-      registeredPhone: _savedPhone.isNotEmpty
-          ? _savedPhone
-          : ActivationHelper.cleanDigits(_phoneCtrl.text),
+      targetPhone: ActivationHelper.cleanDigits(_phoneCtrl.text),
     );
     if (reset && mounted) {
-      final updatedPin = await ActivationHelper.getSavedSecurityPin();
+      final p = ActivationHelper.cleanDigits(_phoneCtrl.text);
+      final updatedPin = p.length == 10
+          ? await ActivationHelper.getSavedSecurityPinForPhone(p)
+          : '';
       setState(() {
-        _savedPin = updatedPin;
+        _savedPinForCurrentPhone = updatedPin;
         _pinCtrl.clear();
         _confirmPinCtrl.clear();
         _errorText = null;
@@ -1150,10 +1235,8 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
   }
 
   Future<void> _handleAdminPanel() async {
-    final phone = _phoneCtrl.text.trim().isNotEmpty
-        ? ActivationHelper.cleanDigits(_phoneCtrl.text)
-        : _savedPhone;
-    if (phone.isNotEmpty) {
+    final phone = ActivationHelper.cleanDigits(_phoneCtrl.text);
+    if (phone.length == 10) {
       await ActivationHelper.saveUserPhone(phone);
     }
     if (!mounted) return;
@@ -1180,9 +1263,10 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
+    final isSetup = _isFirstTimeSetupForPhone;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isFirstTimeSetup ? 'Setup Security PIN' : 'Login'),
+        title: Text(isSetup ? 'Setup Security PIN' : 'Login'),
         backgroundColor: Colors.green.shade700,
         foregroundColor: Colors.white,
         centerTitle: true,
@@ -1218,7 +1302,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    _isFirstTimeSetup
+                    isSetup
                         ? 'Create 6-Digit PIN & Security Question'
                         : 'Enter Your 6-Digit PIN',
                     textAlign: TextAlign.center,
@@ -1232,6 +1316,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                     controller: _phoneCtrl,
                     keyboardType: TextInputType.phone,
                     maxLength: 10,
+                    onChanged: _onPhoneChanged,
                     decoration: const InputDecoration(
                       labelText: 'Mobile Number (10 digits)',
                       border: OutlineInputBorder(),
@@ -1264,7 +1349,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                       ),
                     ),
                   ),
-                  if (_isFirstTimeSetup) ...[
+                  if (isSetup) ...[
                     const SizedBox(height: 12),
                     TextField(
                       controller: _confirmPinCtrl,
@@ -1340,7 +1425,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                       ),
                       onPressed: _handleSubmit,
                       child: Text(
-                        _isFirstTimeSetup ? 'Save & Continue' : 'Login',
+                        isSetup ? 'Save & Continue' : 'Login',
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -1348,7 +1433,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                       ),
                     ),
                   ),
-                  if (!_isFirstTimeSetup) ...[
+                  if (!isSetup) ...[
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _handleForgotPin,
