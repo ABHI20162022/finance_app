@@ -1,27 +1,17 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../main.dart';
 
 /// Set to true while testing/developing on laptop to bypass activation & expiry checks.
-/// Set back to false before building release APKs for users.
 const bool kBypassActivationForDev = false;
 
 /// Admin mobile number.
 const String kAdminMobileNumber = '8985498085';
 
-/// Private secret code to unlock Admin access & Admin Panel.
+/// Private secret code to unlock Admin access.
 const String kAdminSecretCode = 'KOTI_1986=@';
-
-/// Key-Value sync base URL (requires Internet while requesting, approving, or syncing activation).
-const String kActivationSyncBaseUrl = 'https://keyvalue.immanuel.co/api/KeyVal';
-
-const String _kStorePrefix = 'abhi_act_v2_';
-const String _kPendingIndexKey = '${_kStorePrefix}pending_users';
 
 const List<String> kDefaultSecurityQuestions = [
   'What is your favorite childhood nickname?',
@@ -30,50 +20,12 @@ const List<String> kDefaultSecurityQuestions = [
   'What is your favorite food item?',
 ];
 
-class _SimpleHttp {
-  static Future<String?> getRaw(String url) async {
-    HttpClient? client;
-    try {
-      client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 10);
-      final request = await client.getUrl(Uri.parse(url));
-      final response =
-          await request.close().timeout(const Duration(seconds: 12));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
-      }
-      return await response.transform(utf8.decoder).join();
-    } catch (_) {
-      return null;
-    } finally {
-      client?.close(force: true);
-    }
-  }
-
-  static Future<bool> postRaw(String url) async {
-    HttpClient? client;
-    try {
-      client = HttpClient();
-      client.connectionTimeout = const Duration(seconds: 10);
-      final request = await client.postUrl(Uri.parse(url));
-      request.contentLength = 0;
-      final response =
-          await request.close().timeout(const Duration(seconds: 12));
-      await response.drain<void>();
-      return response.statusCode >= 200 && response.statusCode < 300;
-    } catch (_) {
-      return false;
-    } finally {
-      client?.close(force: true);
-    }
-  }
-}
-
 class ActivationHelper {
   static const String _keyIsActivated = 'is_activated';
   static const String _keyIsAdmin = 'is_admin_user';
   static const String _keyUserPhone = 'user_phone';
   static const String _keyExpiryDateStr = 'app_expiry_date'; // DDMMYYYY
+  static const String _keyActivatedKey = 'offline_activated_key';
   static const String _keySecurityPinPrefix = 'security_login_pin_6_';
   static const String _keySecurityQuestionPrefix = 'security_question_text_';
   static const String _keySecurityAnswerPrefix = 'security_answer_normalized_';
@@ -86,6 +38,57 @@ class ActivationHelper {
   static String normalizeAnswer(String value) =>
       value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
+  /// Builds 16-digit offline activation key for 10-digit [phone] and 8-digit [expiryDdmmyyyy].
+  /// Example: phone = 8985498085, expiry = 12122026 -> 9152910288204826
+  static String buildExpectedOfflineKey(String phone, String expiryDdmmyyyy) {
+    final p = cleanDigits(phone);
+    final exp = cleanDigits(expiryDdmmyyyy);
+    if (p.length != 10 || exp.length != 8) return '';
+
+    final d1 = exp[0];
+    final d2 = exp[1];
+    final m1 = exp[2];
+    final m2 = exp[3];
+    final y1 = exp[4];
+    final y2 = exp[5];
+    final y3 = exp[6];
+    final y4 = exp[7];
+
+    final partDd = '${p[1]}$d1${p[3]}$d2';
+    final partMm = '${p[5]}$m1${p[7]}$m2';
+    final partPrefix = '${p[0]}${p[2]}$y1$y2';
+    final partSuffix = '${p[4]}${p[6]}$y3$y4';
+
+    return '$partDd$partMm$partPrefix$partSuffix';
+  }
+
+  /// Extracts DDMMYYYY expiry if [enteredKey] matches [phone] and has not expired.
+  static String? extractValidExpiryFromKey(String phone, String enteredKey) {
+    final p = cleanDigits(phone);
+    final cleanEntered = cleanDigits(enteredKey);
+    if (p.length != 10 || cleanEntered.length != 16) return null;
+
+    for (int year = DateTime.now().year; year <= 2099; year++) {
+      final yyyy = year.toString().padLeft(4, '0');
+      for (int month = 1; month <= 12; month++) {
+        final mm = month.toString().padLeft(2, '0');
+        final daysInMonth = DateTime(year, month + 1, 0).day;
+        for (int day = 1; day <= daysInMonth; day++) {
+          final dd = day.toString().padLeft(2, '0');
+          final expCandidate = '$dd$mm$yyyy';
+          final expected = buildExpectedOfflineKey(p, expCandidate);
+          if (expected.isNotEmpty && cleanEntered == expected) {
+            final dt = parseExpiryDate(expCandidate);
+            if (dt != null && !DateTime.now().isAfter(dt)) {
+              return expCandidate;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   static String _todayDateKey() {
     final now = DateTime.now();
     final y = now.year.toString().padLeft(4, '0');
@@ -96,13 +99,29 @@ class ActivationHelper {
 
   static Future<bool> isAdminSecretVerifiedToday() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedDate = prefs.getString(_keyAdminSecretVerifiedDate) ?? '';
-    return savedDate == _todayDateKey();
+    return (prefs.getString(_keyAdminSecretVerifiedDate) ?? '') ==
+        _todayDateKey();
   }
 
   static Future<void> markAdminSecretVerifiedToday() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyAdminSecretVerifiedDate, _todayDateKey());
+  }
+
+  static Future<void> resetAdminSecretVerificationToday() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyAdminSecretVerifiedDate);
+  }
+
+  /// Ensures secret code is asked at most once per calendar day.
+  static Future<bool> ensureAdminSecretVerifiedOncePerDay(
+    BuildContext context,
+  ) async {
+    if (await isAdminSecretVerifiedToday()) {
+      return true;
+    }
+    if (!context.mounted) return false;
+    return promptAdminSecretCode(context);
   }
 
   static bool isAdminPhone(String phone) {
@@ -167,7 +186,10 @@ class ActivationHelper {
   }
 
   static Future<void> saveSecurityQuestionAndAnswerForPhone(
-      String phone, String question, String answer) async {
+    String phone,
+    String question,
+    String answer,
+  ) async {
     final p = cleanDigits(phone);
     if (p.length != 10) return;
     final prefs = await SharedPreferences.getInstance();
@@ -199,32 +221,7 @@ class ActivationHelper {
     return '$d-$m-$y';
   }
 
-  static Future<bool> hasInternetConnection() async {
-    final googleRes = await _SimpleHttp.getRaw('https://www.google.com');
-    if (googleRes != null) return true;
-
-    final apiRes = await _SimpleHttp.getRaw(
-      '$kActivationSyncBaseUrl/getVal/${_kStorePrefix}ping',
-    );
-    if (apiRes != null) return true;
-
-    final hosts = [
-      'keyvalue.immanuel.co',
-      'dns.google',
-      'one.one.one.one',
-    ];
-    for (final host in hosts) {
-      try {
-        final lookup = await InternetAddress.lookup(host)
-            .timeout(const Duration(seconds: 6));
-        if (lookup.isNotEmpty && lookup.first.rawAddress.isNotEmpty) {
-          return true;
-        }
-      } catch (_) {}
-    }
-
-    return false;
-  }
+  static Future<bool> hasInternetConnection() async => true;
 
   static Future<bool> isAdminUser() async {
     final prefs = await SharedPreferences.getInstance();
@@ -273,8 +270,7 @@ class ActivationHelper {
   static Future<bool> ensureCanModify(BuildContext context) async {
     if (kBypassActivationForDev) return true;
     if (await isAdminUser()) return true;
-    final expired = await isAppExpired();
-    if (!expired) return true;
+    if (!await isAppExpired()) return true;
     if (context.mounted) {
       await showRenewalRequiredDialog(context);
     }
@@ -283,7 +279,6 @@ class ActivationHelper {
 
   static Future<void> showRenewalRequiredDialog(BuildContext context) async {
     if (kBypassActivationForDev || await isAdminUser()) return;
-    final phone = await getSavedPhone();
     final expiryDisplay = await getSavedExpiryDisplay();
     if (!context.mounted) return;
     await showDialog(
@@ -298,41 +293,52 @@ class ActivationHelper {
               Text('Renewal Required'),
             ],
           ),
-          content: Text(
-            'Your subscription expired on $expiryDisplay.\n\n'
-            'All your old data can still be viewed, but new entries are locked.\n'
-            'Turn ON Internet to send a renewal request or check Admin renewal approval.',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your offline validity ended on $expiryDisplay.\n\n'
+                'Old data remains visible. Enter a new 16-digit offline key to renew.',
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.amber.shade700),
+                ),
+                child: const Text(
+                  'To renewal contact +91 8985498085',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                    color: Colors.black87,
+                  ),
+                ),
+              ),
+            ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Close'),
             ),
-            TextButton(
-              onPressed: () async {
-                Navigator.pop(dialogContext);
-                if (phone.isNotEmpty) {
-                  await submitOnlineRequest(context, phone, isRenewal: true);
-                }
-              },
-              child: const Text('Send Request'),
-            ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.green.shade700,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () async {
+              onPressed: () {
                 Navigator.pop(dialogContext);
-                if (phone.isNotEmpty) {
-                  await syncAndVerifyOnlineActivation(
-                    context,
-                    phone,
-                    showMessages: true,
-                  );
-                }
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ActivationScreen()),
+                );
               },
-              child: const Text('Check Approval'),
+              child: const Text('Renew Offline'),
             ),
           ],
         );
@@ -340,75 +346,11 @@ class ActivationHelper {
     );
   }
 
-  static Future<bool> _writeRemoteValue(String key, String value) async {
-    final encoded = Uri.encodeComponent(value);
-    return _SimpleHttp.postRaw(
-      '$kActivationSyncBaseUrl/updateVal/$key/$encoded',
-    );
-  }
-
-  static Future<String?> _readRemoteValue(String key) async {
-    final raw = await _SimpleHttp.getRaw('$kActivationSyncBaseUrl/getVal/$key');
-    if (raw == null) return null;
-    final body = raw.trim();
-    if (body.isEmpty || body == 'null' || body == 'Key not found') return null;
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is String) return decoded;
-    } catch (_) {}
-    return body;
-  }
-
-  static Future<void> _addPhoneToPendingList(String phone) async {
-    final existingRaw = await _readRemoteValue(_kPendingIndexKey);
-    List<String> phones = [];
-    if (existingRaw != null && existingRaw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(existingRaw);
-        if (decoded is List) {
-          phones = decoded.map((e) => e.toString()).toList();
-        }
-      } catch (_) {}
-    }
-    if (!phones.contains(phone)) {
-      phones.add(phone);
-      await _writeRemoteValue(_kPendingIndexKey, jsonEncode(phones));
-    }
-  }
-
-  static Future<void> _removePhoneFromPendingList(String phone) async {
-    final existingRaw = await _readRemoteValue(_kPendingIndexKey);
-    if (existingRaw == null || existingRaw.isEmpty) return;
-    try {
-      final decoded = jsonDecode(existingRaw);
-      if (decoded is List) {
-        final updated =
-            decoded.map((e) => e.toString()).where((p) => p != phone).toList();
-        await _writeRemoteValue(_kPendingIndexKey, jsonEncode(updated));
-      }
-    } catch (_) {}
-  }
-
-  static Future<List<String>> fetchPendingMobileNumbers() async {
-    final raw = await _readRemoteValue(_kPendingIndexKey);
-    if (raw == null || raw.isEmpty) return [];
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return decoded
-            .map((e) => e.toString())
-            .where((p) => p.length == 10)
-            .toList();
-      }
-    } catch (_) {}
-    return [];
-  }
-
-  static Future<bool> submitOnlineRequest(
+  static Future<bool> activateOfflineWithKey(
     BuildContext context,
-    String phone, {
-    bool isRenewal = false,
-  }) async {
+    String phone,
+    String activationKey,
+  ) async {
     final cleanPhone = cleanDigits(phone);
     if (cleanPhone.length != 10) {
       if (context.mounted) {
@@ -418,44 +360,33 @@ class ActivationHelper {
       }
       return false;
     }
-    final hasNet = await hasInternetConnection();
-    if (!hasNet) {
+
+    final validExpiryStr = extractValidExpiryFromKey(cleanPhone, activationKey);
+    if (validExpiryStr == null) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Turn ON Internet to send activation/renewal request.'),
+            content: Text(
+              'Invalid or expired offline key! For activation key contact +91 8985498085',
+            ),
           ),
         );
       }
       return false;
     }
-    final record = jsonEncode({
-      'phone': cleanPhone,
-      'status': 'PENDING',
-      'type': isRenewal ? 'RENEWAL' : 'NEW',
-      'expiry': '',
-      'updatedAt': DateTime.now().toIso8601String(),
-    });
-    final ok = await _writeRemoteValue('${_kStorePrefix}user_$cleanPhone', record);
-    if (!ok) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Server not responding. Try again later.')),
-        );
-      }
-      return false;
-    }
-    await _addPhoneToPendingList(cleanPhone);
+
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUserPhone, cleanPhone);
+    await prefs.setString(_keyExpiryDateStr, validExpiryStr);
+    await prefs.setString(_keyActivatedKey, cleanDigits(activationKey));
+    await prefs.setBool(_keyIsAdmin, false);
+    await prefs.setBool(_keyIsActivated, true);
+
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            isRenewal
-                ? 'Renewal request sent to Admin! Once Admin sets new Expiry & OK, tap Check Approval.'
-                : 'Request sent to Admin! Once Admin sets Expiry & OK, tap Check Approval.',
+            'Activated offline until ${formatExpiryDisplay(validExpiryStr)}!',
           ),
         ),
       );
@@ -463,91 +394,10 @@ class ActivationHelper {
     return true;
   }
 
-  static Future<bool> syncAndVerifyOnlineActivation(
-    BuildContext context,
-    String phone, {
-    bool showMessages = true,
-  }) async {
-    final cleanPhone = cleanDigits(phone);
-    if (cleanPhone.length != 10) {
-      if (showMessages && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a valid 10-digit Mobile Number!')),
-        );
-      }
-      return false;
-    }
-    if (!await hasInternetConnection()) {
-      if (showMessages && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Turn ON Internet to check activation/renewal status with Admin!'),
-          ),
-        );
-      }
-      return false;
-    }
-    final raw = await _readRemoteValue('${_kStorePrefix}user_$cleanPhone');
-    if (raw == null || raw.isEmpty) {
-      if (showMessages && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No approval yet. Submit request first.')),
-        );
-      }
-      return false;
-    }
-    try {
-      final Map<String, dynamic> data = jsonDecode(raw);
-      final String status = (data['status'] ?? '').toString().toUpperCase();
-      final String expiryStr = cleanDigits((data['expiry'] ?? '').toString());
-      if (status != 'APPROVED' || expiryStr.length != 8) {
-        if (showMessages && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Waiting for Admin approval & Expiry Date...')),
-          );
-        }
-        return false;
-      }
-      final expiryDt = parseExpiryDate(expiryStr);
-      if (expiryDt == null || DateTime.now().isAfter(expiryDt)) {
-        if (showMessages && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                  'Expiry date (${formatExpiryDisplay(expiryStr)}) has passed.'),
-            ),
-          );
-        }
-        return false;
-      }
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyUserPhone, cleanPhone);
-      await prefs.setString(_keyExpiryDateStr, expiryStr);
-      await prefs.setBool(_keyIsAdmin, false);
-      await prefs.setBool(_keyIsActivated, true);
-      if (showMessages && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Active until ${formatExpiryDisplay(expiryStr)}! You can now use the app offline.',
-            ),
-          ),
-        );
-      }
-      return true;
-    } catch (_) {
-      if (showMessages && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not parse server status.')),
-        );
-      }
-      return false;
-    }
-  }
-
   static Future<bool> promptAdminSecretCode(BuildContext context) async {
+    if (await isAdminSecretVerifiedToday()) {
+      return true;
+    }
     final codeCtrl = TextEditingController();
     bool unlocked = false;
     if (!context.mounted) return false;
@@ -567,7 +417,7 @@ class ActivationHelper {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Enter your Admin Secret Code to continue.',
+                'Enter your Admin Secret Code (asked once per day).',
                 style: TextStyle(fontSize: 13, color: Colors.black54),
               ),
               const SizedBox(height: 12),
@@ -629,73 +479,32 @@ class ActivationHelper {
       return;
     }
     if (requireSecretCode) {
-      final alreadyToday = await isAdminSecretVerifiedToday();
-      if (!alreadyToday) {
-        final ok = await promptAdminSecretCode(context);
-        if (!ok || !context.mounted) return;
-      }
+      final ok = await ensureAdminSecretVerifiedOncePerDay(context);
+      if (!ok || !context.mounted) return;
     }
+
     final phoneCtrl = TextEditingController(text: initialPhone);
     final expiryCtrl = TextEditingController();
-    List<String> pendingPhones = [];
-    bool loadingPending = true;
-    bool saving = false;
+    String generatedKey = '';
+
     await showDialog(
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            if (loadingPending) {
-              loadingPending = false;
-              fetchPendingMobileNumbers().then((list) {
-                if (dialogContext.mounted) {
-                  setDialogState(() {
-                    pendingPhones = list;
-                    if (phoneCtrl.text.trim().isEmpty && list.isNotEmpty) {
-                      phoneCtrl.text = list.first;
-                    }
-                  });
-                }
-              });
-            }
             return AlertDialog(
-              title: const Text('Admin: Approve & Set Expiry'),
+              title: const Text('Offline Key Generator & Expiry'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (pendingPhones.isNotEmpty) ...[
-                      const Text(
-                        'Pending Mobile Requests:',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: pendingPhones.map((p) {
-                          final selected = cleanDigits(phoneCtrl.text) == p;
-                          return ChoiceChip(
-                            label: Text(p),
-                            selected: selected,
-                            onSelected: (_) {
-                              setDialogState(() {
-                                phoneCtrl.text = p;
-                              });
-                            },
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
                     TextField(
                       controller: phoneCtrl,
                       keyboardType: TextInputType.phone,
                       maxLength: 10,
                       decoration: const InputDecoration(
-                        labelText: 'User Mobile Number (10 digits)',
+                        labelText: 'Mobile Number (10 digits)',
                         border: OutlineInputBorder(),
                         counterText: '',
                       ),
@@ -706,104 +515,102 @@ class ActivationHelper {
                       keyboardType: TextInputType.datetime,
                       decoration: const InputDecoration(
                         labelText: 'Expiry Date (DD-MM-YYYY)',
-                        hintText: 'e.g., 31-12-2026',
+                        hintText: 'e.g., 12-12-2026',
                         border: OutlineInputBorder(),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () {
+                          final p = cleanDigits(phoneCtrl.text.trim());
+                          final exp = cleanDigits(expiryCtrl.text.trim());
+                          final key = buildExpectedOfflineKey(p, exp);
+                          if (key.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Enter 10-digit phone and DD-MM-YYYY expiry',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          setDialogState(() => generatedKey = key);
+                        },
+                        child: const Text('Generate 16-Digit Key'),
+                      ),
+                    ),
+                    if (generatedKey.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        generatedKey,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: generatedKey));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Key copied!')),
+                          );
+                        },
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: const Text('Copy Key'),
+                      ),
+                    ],
                   ],
                 ),
               ),
               actions: [
                 TextButton(
-                  onPressed: saving ? null : () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Close'),
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.green.shade700,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          final p = cleanDigits(phoneCtrl.text.trim());
-                          final exp = cleanDigits(expiryCtrl.text.trim());
-                          if (p.length != 10) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Enter valid 10-digit mobile number')),
-                            );
-                            return;
-                          }
-                          final dt = parseExpiryDate(exp);
-                          if (exp.length != 8 || dt == null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Enter valid Expiry Date (DD-MM-YYYY)')),
-                            );
-                            return;
-                          }
-                          if (DateTime.now().isAfter(dt)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Expiry date must be in the future')),
-                            );
-                            return;
-                          }
-                          if (!await hasInternetConnection()) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                      'Turn ON Internet to approve user activation!'),
-                                ),
-                              );
-                            }
-                            return;
-                          }
-                          setDialogState(() => saving = true);
-                          final payload = jsonEncode({
-                            'phone': p,
-                            'status': 'APPROVED',
-                            'expiry': exp,
-                            'approvedAt': DateTime.now().toIso8601String(),
-                          });
-                          final ok = await _writeRemoteValue(
-                              '${_kStorePrefix}user_$p', payload);
-                          if (!ok) {
-                            setDialogState(() => saving = false);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text(
-                                        'Approval failed. Check Internet!')),
-                              );
-                            }
-                            return;
-                          }
-                          await _removePhoneFromPendingList(p);
-                          if (dialogContext.mounted) Navigator.pop(dialogContext);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Approved $p till ${formatExpiryDisplay(exp)}!',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                  child: saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('OK'),
+                  onPressed: () async {
+                    final p = cleanDigits(phoneCtrl.text.trim());
+                    final exp = cleanDigits(expiryCtrl.text.trim());
+                    final dt = parseExpiryDate(exp);
+                    if (p.length != 10 ||
+                        exp.length != 8 ||
+                        dt == null ||
+                        DateTime.now().isAfter(dt)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Enter valid 10-digit mobile and future DD-MM-YYYY',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setString(_keyUserPhone, p);
+                    await prefs.setString(_keyExpiryDateStr, exp);
+                    await prefs.setBool(_keyIsActivated, true);
+                    if (!isAdminPhone(p)) {
+                      await prefs.setBool(_keyIsAdmin, false);
+                    }
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Saved validity for $p till ${formatExpiryDisplay(exp)}',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Apply Expiry'),
                 ),
               ],
             );
@@ -824,13 +631,11 @@ class ActivationHelper {
     final newPinCtrl = TextEditingController();
     final confirmPinCtrl = TextEditingController();
     String activeQuestion = kDefaultSecurityQuestions.first;
-    String savedAnswer = '';
 
     final initialCleanPhone = cleanDigits(targetPhone);
     if (initialCleanPhone.length == 10) {
       final q = await getSavedSecurityQuestionForPhone(initialCleanPhone);
       if (q.isNotEmpty) activeQuestion = q;
-      savedAnswer = await getSavedSecurityAnswerForPhone(initialCleanPhone);
     }
 
     bool resetDone = false;
@@ -854,11 +659,6 @@ class ActivationHelper {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Verify your mobile number and security question answer to reset PIN.',
-                      style: TextStyle(fontSize: 13, color: Colors.black54),
-                    ),
-                    const SizedBox(height: 12),
                     TextField(
                       controller: phoneCtrl,
                       keyboardType: TextInputType.phone,
@@ -872,40 +672,25 @@ class ActivationHelper {
                         final p = cleanDigits(val);
                         if (p.length == 10) {
                           final q = await getSavedSecurityQuestionForPhone(p);
-                          final a = await getSavedSecurityAnswerForPhone(p);
                           if (dialogContext.mounted) {
                             setDialogState(() {
                               activeQuestion = q.isNotEmpty
                                   ? q
                                   : kDefaultSecurityQuestions.first;
-                              savedAnswer = a;
                             });
                           }
                         }
                       },
                     ),
                     const SizedBox(height: 12),
-                    const Text(
-                      'Security Question:',
-                      style:
-                          TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Text(
-                        activeQuestion,
-                        style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w500),
+                    Text(
+                      activeQuestion,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     TextField(
                       controller: answerCtrl,
                       decoration: const InputDecoration(
@@ -958,8 +743,8 @@ class ActivationHelper {
                     if (p.length != 10) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content:
-                                Text('Enter valid 10-digit mobile number!')),
+                          content: Text('Enter valid 10-digit mobile number!'),
+                        ),
                       );
                       return;
                     }
@@ -967,47 +752,34 @@ class ActivationHelper {
                     if (existingPin.length != 6) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content: Text(
-                                'No PIN setup found for this mobile number!')),
+                          content: Text('No PIN setup found for this number!'),
+                        ),
                       );
                       return;
                     }
-                    if (givenAnswer.isEmpty) {
+                    final savedAnswer = await getSavedSecurityAnswerForPhone(p);
+                    if (savedAnswer.isNotEmpty && givenAnswer != savedAnswer) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content:
-                                Text('Enter your security question answer!')),
+                          content: Text('Security answer is incorrect!'),
+                        ),
                       );
                       return;
                     }
-                    final currentSavedAnswer =
-                        await getSavedSecurityAnswerForPhone(p);
-                    if (currentSavedAnswer.isNotEmpty &&
-                        givenAnswer != currentSavedAnswer) {
+                    if (newPin.length != 6 || newPin != confirmPin) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content: Text('Security answer is incorrect!')),
+                          content: Text('Enter matching 6-digit PINs!'),
+                        ),
                       );
                       return;
                     }
-                    if (newPin.length != 6) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text('New PIN must be exactly 6 digits!')),
-                      );
-                      return;
-                    }
-                    if (newPin != confirmPin) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text(
-                                'New PIN and Confirm PIN do not match!')),
-                      );
-                      return;
-                    }
-                    if (currentSavedAnswer.isEmpty) {
+                    if (savedAnswer.isEmpty && givenAnswer.isNotEmpty) {
                       await saveSecurityQuestionAndAnswerForPhone(
-                          p, activeQuestion, givenAnswer);
+                        p,
+                        activeQuestion,
+                        givenAnswer,
+                      );
                     }
                     await saveSecurityPinForPhone(p, newPin);
                     resetDone = true;
@@ -1015,8 +787,8 @@ class ActivationHelper {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
-                            content: Text(
-                                '6-Digit PIN reset successfully! Login now.')),
+                          content: Text('6-Digit PIN reset successfully!'),
+                        ),
                       );
                     }
                   },
@@ -1075,9 +847,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     }
     if (!mounted) return;
     setState(() {
-      if (phone.isNotEmpty) {
-        _phoneCtrl.text = phone;
-      }
+      if (phone.isNotEmpty) _phoneCtrl.text = phone;
       _savedPinForCurrentPhone = pin;
       if (question.isNotEmpty && kDefaultSecurityQuestions.contains(question)) {
         _selectedQuestion = question;
@@ -1181,9 +951,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         answer,
       );
       if (!mounted) return;
-      setState(() {
-        _savedPinForCurrentPhone = pin;
-      });
+      setState(() => _savedPinForCurrentPhone = pin);
     } else {
       if (pin != existingPin) {
         if (!ActivationHelper.isAdminPhone(phone)) {
@@ -1196,15 +964,14 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     }
 
     if (ActivationHelper.isAdminPhone(phone)) {
-      final alreadyToday = await ActivationHelper.isAdminSecretVerifiedToday();
-      if (!alreadyToday) {
-        final secretOk = await ActivationHelper.promptAdminSecretCode(context);
-        if (!mounted) return;
-        if (!secretOk) {
-          setState(
-              () => _errorText = 'Admin Secret Code required to login as Admin.');
-          return;
-        }
+      final secretOk =
+          await ActivationHelper.ensureAdminSecretVerifiedOncePerDay(context);
+      if (!mounted) return;
+      if (!secretOk) {
+        setState(
+          () => _errorText = 'Admin Secret Code required to login as Admin.',
+        );
+        return;
       }
       await ActivationHelper.activateAdminLocally(phone);
       await _goAfterLogin(phone, adminVerified: true);
@@ -1234,19 +1001,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
     }
   }
 
-  Future<void> _handleAdminPanel() async {
-    final phone = ActivationHelper.cleanDigits(_phoneCtrl.text);
-    if (phone.length == 10) {
-      await ActivationHelper.saveUserPhone(phone);
-    }
-    if (!mounted) return;
-    await ActivationHelper.showAdminApprovalPanel(
-      context,
-      initialPhone: phone,
-      requireSecretCode: true,
-    );
-  }
-
   @override
   void dispose() {
     _phoneCtrl.dispose();
@@ -1270,13 +1024,6 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
         backgroundColor: Colors.green.shade700,
         foregroundColor: Colors.white,
         centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'Admin Panel',
-            icon: const Icon(Icons.admin_panel_settings),
-            onPressed: _handleAdminPanel,
-          ),
-        ],
       ),
       body: Center(
         child: SingleChildScrollView(
@@ -1380,10 +1127,7 @@ class _SecurityLoginScreenState extends State<SecurityLoginScreen> {
                           .map(
                             (q) => DropdownMenuItem<String>(
                               value: q,
-                              child: Text(
-                                q,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text(q, overflow: TextOverflow.ellipsis),
                             ),
                           )
                           .toList(),
@@ -1459,10 +1203,10 @@ class ActivationScreen extends StatefulWidget {
 
 class _ActivationScreenState extends State<ActivationScreen> {
   final TextEditingController _phoneCtrl = TextEditingController();
-  bool _submitting = false;
-  bool _checking = false;
+  final TextEditingController _keyCtrl = TextEditingController();
+  bool _activating = false;
   String _statusText =
-      'Enter your 10-digit mobile number and tap Send Request with Internet ON.';
+      'Enter your 10-digit mobile number and 16-digit offline activation key.';
 
   @override
   void initState() {
@@ -1486,36 +1230,21 @@ class _ActivationScreenState extends State<ActivationScreen> {
     );
   }
 
-  Future<void> _sendRequest() async {
-    final phone = ActivationHelper.cleanDigits(_phoneCtrl.text);
-    setState(() => _submitting = true);
-    final ok = await ActivationHelper.submitOnlineRequest(context, phone);
-    if (!mounted) return;
-    setState(() {
-      _submitting = false;
-      if (ok) {
-        _statusText =
-            'Request sent for $phone. After Admin sets Expiry Date & approves, tap Check Approval.';
-      }
-    });
-  }
-
-  Future<void> _checkApproval() async {
-    final phone = ActivationHelper.cleanDigits(_phoneCtrl.text);
-    setState(() => _checking = true);
-    final approved = await ActivationHelper.syncAndVerifyOnlineActivation(
+  Future<void> _activateOffline() async {
+    setState(() => _activating = true);
+    final ok = await ActivationHelper.activateOfflineWithKey(
       context,
-      phone,
-      showMessages: true,
+      _phoneCtrl.text,
+      _keyCtrl.text,
     );
     if (!mounted) return;
-    setState(() => _checking = false);
-    if (approved) {
+    setState(() => _activating = false);
+    if (ok) {
       _openDashboard();
     } else {
       setState(() {
         _statusText =
-            'Pending approval or Internet OFF. Once approved, you can use the app offline until expiry.';
+            'Invalid key or expired date. For activation key contact +91 8985498085';
       });
     }
   }
@@ -1532,6 +1261,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
   @override
   void dispose() {
     _phoneCtrl.dispose();
+    _keyCtrl.dispose();
     super.dispose();
   }
 
@@ -1539,13 +1269,13 @@ class _ActivationScreenState extends State<ActivationScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Account Activation'),
+        title: const Text('Offline Activation'),
         backgroundColor: Colors.green.shade700,
         foregroundColor: Colors.white,
         centerTitle: true,
         actions: [
           IconButton(
-            tooltip: 'Admin Approval Panel',
+            tooltip: 'Key Generator & Expiry',
             icon: const Icon(Icons.admin_panel_settings),
             onPressed: _openAdminPanel,
           ),
@@ -1568,14 +1298,14 @@ class _ActivationScreenState extends State<ActivationScreen> {
                     radius: 30,
                     backgroundColor: Colors.green.withOpacity(0.15),
                     child: Icon(
-                      Icons.phonelink_lock,
+                      Icons.vpn_key,
                       size: 30,
                       color: Colors.green.shade700,
                     ),
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Mobile Activation Request',
+                    'Offline Key Activation',
                     style: TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.bold,
@@ -1583,7 +1313,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'No activation code needed. Keep Internet ON while sending request, approving, and syncing expiry date.',
+                    'Offline validation using mobile digits and expiry date.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12.5, color: Colors.black54),
                   ),
@@ -1599,33 +1329,39 @@ class _ActivationScreenState extends State<ActivationScreen> {
                       prefixIcon: Icon(Icons.phone_android),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  SizedBox(
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _keyCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 16,
+                    decoration: const InputDecoration(
+                      labelText: '16-Digit Activation Key',
+                      hintText: 'e.g., 9152910288204826',
+                      border: OutlineInputBorder(),
+                      counterText: '',
+                      prefixIcon: Icon(Icons.key),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
                     width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.teal.shade700,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      onPressed: _submitting ? null : _sendRequest,
-                      icon: _submitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.send),
-                      label: const Text(
-                        'Send Request',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.green.shade200),
+                    ),
+                    child: const Text(
+                      'For activation key contact +91 8985498085',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black87,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 16),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -1634,8 +1370,8 @@ class _ActivationScreenState extends State<ActivationScreen> {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 13),
                       ),
-                      onPressed: _checking ? null : _checkApproval,
-                      icon: _checking
+                      onPressed: _activating ? null : _activateOffline,
+                      icon: _activating
                           ? const SizedBox(
                               width: 18,
                               height: 18,
@@ -1644,9 +1380,9 @@ class _ActivationScreenState extends State<ActivationScreen> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.verified),
+                          : const Icon(Icons.lock_open),
                       label: const Text(
-                        'Check Approval & Activate',
+                        'Activate Offline',
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -1663,7 +1399,10 @@ class _ActivationScreenState extends State<ActivationScreen> {
                     child: Text(
                       _statusText,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.black87,
+                      ),
                     ),
                   ),
                 ],
